@@ -15,12 +15,14 @@
       for (const o of document.querySelectorAll('nav button')) o.classList.toggle('on', o === b);
       for (const s of document.querySelectorAll('main > section')) s.hidden = s.id !== b.dataset.tab;
       if (b.dataset.tab === 'settings') loadSettings();
+      if (b.dataset.tab === 'archive') pollImport();
     };
   }
 
   api('/api/status').then((s) => {
     const parts = [];
-    if (s.levels !== undefined) parts.push(`${s.levels.toLocaleString()} levels on this server`);
+    if (s.archiveLevels) parts.push(`${s.archiveLevels.toLocaleString()} levels in the archive`);
+    if (s.levels !== undefined) parts.push(`${s.levels.toLocaleString()} ready to play`);
     if (s.address) parts.push(`console address ${s.address}`);
     $('#status').textContent = parts.join(' · ');
   }).catch(() => {});
@@ -182,6 +184,52 @@
       $('#saved').textContent = 'Saved.';
     } catch (e) { $('#settingsError').textContent = e.message; }
   }
+
+  // ---- archive import ----
+  let importTimer = null;
+
+  function drawImport(r) {
+    $('#importStart').disabled = r.running;
+    $('#importStop').hidden = !r.running;
+    for (const id of ['#importFolder', '#importBrowse', '#importAgain']) $(id).disabled = r.running;
+    if (r.folder && !$('#importFolder').value) $('#importFolder').value = r.folder;
+    $('#importError').textContent = r.error || '';
+    $('#importRestart').hidden = !r.done;
+    const log = $('#importLog');
+    const atEnd = log.scrollTop + log.clientHeight >= log.scrollHeight - 20;
+    log.textContent = (r.lines || []).join('\n');
+    if (atEnd) log.scrollTop = log.scrollHeight;
+    $('#importInfo').textContent = r.running ? 'Importing from ' + r.folder + '. You can leave this page open or come back later; the server keeps working meanwhile, but may be slower.'
+      : (r.describe ? 'In use now: ' + r.describe : '');
+  }
+
+  async function pollImport() {
+    clearTimeout(importTimer);
+    try {
+      const r = await api('/api/import');
+      drawImport(r);
+      if (r.running) importTimer = setTimeout(pollImport, 2000);
+    } catch (e) { $('#importError').textContent = e.message; }
+  }
+
+  async function sendImport(url, body) {
+    try {
+      drawImport(await api(url, body));
+      pollImport();
+    } catch (e) { $('#importError').textContent = e.message; }
+  }
+
+  $('#importStart').onclick = () => sendImport('/api/import', { folder: $('#importFolder').value, again: $('#importAgain').checked });
+  $('#importBrowse').onclick = async () => {
+    $('#importError').textContent = '';
+    $('#importBrowse').disabled = true;
+    try {
+      const r = await api('/api/pickfolder', {});
+      if (r.folder) $('#importFolder').value = r.folder;
+    } catch (e) { $('#importError').textContent = e.message; }
+    $('#importBrowse').disabled = false;
+  };
+  $('#importStop').onclick = () => sendImport('/api/import/cancel', {});
 
   loadLevels(false);
 })();

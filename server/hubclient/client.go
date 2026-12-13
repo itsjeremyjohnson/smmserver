@@ -63,14 +63,18 @@ type Client struct {
 	cfg Config
 	key ed25519.PrivateKey
 
-	mu         sync.Mutex
-	status     Status
-	peers      []Peer
-	pins       map[string]string // server ID -> public key, pinned the first time it was seen
-	moderation *Moderation
-	release    *Release
-	kept       savedDocuments // the signed documents behind moderation and release, as saved
-	warned     map[string]bool
+	mu          sync.Mutex
+	status      Status
+	peers       []Peer
+	pins        map[string]string // server ID -> public key, pinned the first time it was seen
+	moderation  *Moderation
+	release     *Release
+	kept        savedDocuments // the signed documents behind moderation and release, as saved
+	warned      map[string]bool
+	shareURL    string // what is announced; SetShare changes it
+	shareMode   ShareMode
+	fullArchive bool // announced as holding the whole archive; SetFullArchive changes it
+	kick        chan struct{}
 }
 
 // Intervals (the announce interval comes from the directory's answer).
@@ -121,7 +125,7 @@ func New(cfg Config) (*Client, error) {
 		cfg.Logf("hub: made this server's key, %s (keep it with the data folder: it is how the network knows this server)", filepath.Join(cfg.DataDir, keyFile))
 	}
 
-	c := &Client{cfg: cfg, key: key, pins: map[string]string{}, warned: map[string]bool{}}
+	c := &Client{cfg: cfg, key: key, pins: map[string]string{}, warned: map[string]bool{}, shareURL: cfg.ShareURL, shareMode: cfg.Mode, kick: make(chan struct{}, 1)}
 	c.status.URL = cfg.URL
 
 	var st savedState
@@ -151,6 +155,56 @@ func New(cfg Config) (*Client, error) {
 func (c *Client) PublicKey() string {
 	return base64.StdEncoding.EncodeToString(c.key.Public().(ed25519.PublicKey))
 }
+
+// SetShare changes the address announced to the directory (for example when the router's public address becomes known) and
+// announces again soon. The directory takes a change of address at most once every 15 minutes: a refusal is retried later.
+func (c *Client) SetShare(url string, mode ShareMode) {
+	c.mu.Lock()
+	changed := url != c.shareURL || mode != c.shareMode
+	c.shareURL, c.shareMode = url, mode
+	c.mu.Unlock()
+
+	if changed {
+		select {
+		case c.kick <- struct{}{}:
+		default:
+		}
+	}
+}
+
+// SetFullArchive changes whether this server announces that it holds the whole archive (so others use it as a seed), and
+// announces again soon when that changed.
+func (c *Client) SetFullArchive(full bool) {
+	c.mu.Lock()
+	changed := full != c.fullArchive
+	c.fullArchive = full
+	c.mu.Unlock()
+
+	if changed {
+		select {
+		case c.kick <- struct{}{}:
+		default:
+		}
+	}
+}
+
+// Sharing says whether an address is announced, so other servers can fetch from this one.
+func (c *Client) Sharing() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	return c.shareURL != "" && c.shareMode != ModeOutbound
+}
+
+// Sign returns the headers of a request signed by this server's key, for another server that checks them against the key
+// the directory lists for this server's ID.
+func (c *Client) Sign(method, pathWithQuery string, body []byte) map[string]string {
+	return SignHeaders(c.key, method, pathWithQuery, body, c.Status().ServerID, c.cfg.Now().Unix())
+}
+
+// Key is this server's private key; its public half is the server's identity. Used to make the certificate the server
+// serves to other servers.
+func (c *Client) Key() ed25519.PrivateKey { return c.key }
 
 // Status returns the current state of the connection.
 func (c *Client) Status() Status {
@@ -246,8 +300,12 @@ func (c *Client) Run(ctx context.Context) {
 			retry = firstRetry
 		}
 
-		if !sleep(ctx, max(wait, time.Second)) {
+		select {
+		case <-ctx.Done():
 			return
+		case <-c.kick:
+			nextAnnounce = time.Time{} // the address changed: announce now (a refusal is retried with longer waits)
+		case <-time.After(max(wait, time.Second)):
 		}
 	}
 }
@@ -290,9 +348,13 @@ func (c *Client) Join(ctx context.Context) error {
 
 // Announce tells the directory this server is online and how to reach it, and returns when to announce again.
 func (c *Client) Announce(ctx context.Context) (time.Duration, error) {
-	req := announceRequest{Mode: c.cfg.Mode, FullArchive: c.cfg.FullArchive, AcceptsPush: c.cfg.AcceptsPush, Version: c.cfg.Version}
-	if c.cfg.Mode != ModeOutbound {
-		u := c.cfg.ShareURL
+	c.mu.Lock()
+	shareURL, shareMode, full := c.shareURL, c.shareMode, c.cfg.FullArchive || c.fullArchive
+	c.mu.Unlock()
+
+	req := announceRequest{Mode: shareMode, FullArchive: full, AcceptsPush: c.cfg.AcceptsPush, Version: c.cfg.Version}
+	if shareMode != ModeOutbound {
+		u := shareURL
 		req.URL = &u
 	} else {
 		req.AcceptsPush = false
@@ -692,4 +754,34 @@ func sleep(ctx context.Context, d time.Duration) bool {
 	case <-t.C:
 		return true
 	}
+}
+
+// KeyOf returns the public key the directory lists for a server that is online and reachable (it has an address), so a
+// signed request from that server can be checked.
+func (c *Client) KeyOf(server string) (ed25519.PublicKey, bool) {
+	for _, p := range c.Peers() {
+		if strings.EqualFold(p.ServerID, server) && p.URL != nil {
+			if k, err := ParsePublicKey(p.PublicKey); err == nil {
+				return k, true
+			}
+		}
+	}
+
+	return nil, false
+}
+
+// PinnedKey returns the key pinned for a server ID: the one the directory listed for it the first time this server saw it, even
+// if the server is not listed now. Used to check what a server wrote (its ledger) while it is offline.
+func (c *Client) PinnedKey(server string) (ed25519.PublicKey, bool) {
+	c.mu.Lock()
+	b64, ok := c.pins[strings.ToUpper(server)]
+	c.mu.Unlock()
+
+	if !ok {
+		return nil, false
+	}
+
+	k, err := ParsePublicKey(b64)
+
+	return k, err == nil
 }

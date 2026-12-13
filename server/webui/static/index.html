@@ -11,6 +11,7 @@
   <h1>Super Mario Maker home server</h1>
   <nav>
     <button data-tab="levels" class="on">Levels</button>
+    <button data-tab="archive">Archive</button>
     <button data-tab="settings">Settings</button>
   </nav>
   <span id="status"></span>
@@ -33,6 +34,23 @@
     <p id="count" class="note"></p>
     <div id="grid"></div>
     <p><button id="more" hidden>Show more</button></p>
+  </section>
+
+  <section id="archive" hidden>
+    <p class="note">If you have the Archive Team's Super Mario Maker level files (the .7z files), this server can use all of the levels
+      straight from them: nothing is unpacked or copied, so the files must stay where they are (keep the drive plugged in). It reads
+      every file once, which takes a few hours for the whole archive, then builds an index of all the levels (about 4 GB, a few more minutes) so
+      the level lists can draw from every one of them. You can stop it and carry on later.</p>
+    <div id="archiveForm">
+      <label class="k" for="importFolder">Folder with the .7z files</label>
+      <div class="row"><input id="importFolder" type="text" placeholder="for example F:\SMM"> <button id="importBrowse" type="button">Browse...</button></div>
+      <label><input type="checkbox" id="importAgain"> Scan every file again, even ones read before</label>
+      <div class="bar"><button class="primary" id="importStart">Import</button> <button id="importStop" hidden>Stop</button></div>
+    </div>
+    <p id="importError" class="err"></p>
+    <p id="importInfo" class="note"></p>
+    <p id="importRestart" class="warn" hidden>Finished. Restart the server to use the levels.</p>
+    <pre id="importLog"></pre>
   </section>
 
   <section id="settings" hidden>

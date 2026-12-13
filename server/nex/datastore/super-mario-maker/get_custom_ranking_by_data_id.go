@@ -41,6 +41,7 @@ func GetCustomRankingByDataID(err error, packet nex.PacketInterface, callID uint
 
 	pRankingResult := datastore_smm_db.GetCustomRankingsByDataIDs(param.ApplicationID, param.DataIDList)
 	pResults := make(types.List[types.QResult], 0, len(param.DataIDList))
+	globals.Tracef("GetCustomRankingByDataID app=%d ids=%v option=%#x: %d found", param.ApplicationID, param.DataIDList, param.ResultOption, len(pRankingResult))
 
 
 	for i := range pRankingResult {

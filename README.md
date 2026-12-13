@@ -40,13 +40,14 @@ You can also change them on the [web page](#web-page). Environment variables ove
 | `SMM_DIFFICULTY_PRIOR` | How clear rates with few attempts are adjusted: `MEAN,STRENGTH`, or `off` for raw clear rates ([details](docs/difficulty.md)) | `0.2,3` |
 | `SMM_POOL_GROW_EVERY` / `_BY` / `SMM_POOL_MAX` | Slow growth of the pool while the server runs | 10m / 1 / 1000 |
 | `SMM_CASTLE_FINISHER` | The last level of a 100 Mario Challenge is a castle level of the same difficulty, as on Nintendo's server; `0` lets it be any level | 1 |
+| `SMM_PEERS` | Level seeds (`https://host`, comma separated) asked for levels before the API and the Wayback Machine, so a level a seed holds costs the archive services nothing | none |
 | `SMM_HISTORY_LEVELS` | How many recently played levels per player random lists avoid (`off` for none) | 1000 |
 | `SMM_CACHE_MAX_MB` | Disk limit for downloaded levels; the oldest are removed beyond it (starred and own levels are kept) | 0 (no limit) |
 | `SMM_SERVER_ID` | Four hex digits put in the course ID of levels uploaded here (see [Course IDs](#course-ids)) | random, saved in `data/server_id.txt` |
 | `SMM_PROXY_PRETENDO` | Wii U only: the console's own programs keep using Pretendo, and the server learns each account's player ID from it. `0` answers the game only ([details](docs/setup-wiiu.md#how-it-works)) | on |
 | `SMM_WEB_PORT` / `SMM_WEB_HOST` | Web page port (`0` turns it off) and who may open it (empty = this computer only) | 8081 / this computer |
 | `SMM_INDEX` | Path of a [whole-archive index](docs/whole-archive.md) | `data/index.sqlite` if present |
-| `SMM_HUB_URL` | Join an [SMM Hub](https://github.com/littlefreak3000/smmhub) network of home servers (experimental; needs `SMM_PROXY_PRETENDO` on) | off |
+| `SMM_HUB_URL` | The [SMM Hub](https://github.com/littlefreak3000/smmhub) network of home servers this server joins (needs `SMM_PROXY_PRETENDO` on). Put another hub's address here to use it, or `off` to stay out | the built-in hub |
 | `SMM_HUB_SYNC` | With the hub: copy the metadata of every archived level from the network ([whole-archive.md](docs/whole-archive.md#from-the-hub)) | `1` |
 | `SMM_SHARE_URL` | With the hub: the public https address (ending in `/p2p/v1`) where other servers can fetch what this one holds; set it up with `SMM_SHARE_PORT` and `SMM_SHARE_MODE` (settings file) | off |
 | `SMM_TRACE` | `1` logs every request the game makes, for troubleshooting | off |

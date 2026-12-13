@@ -2,6 +2,9 @@ package hubclient
 
 import (
 	"context"
+	"crypto/ed25519"
+	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"net"
@@ -127,17 +130,7 @@ var ErrNotPublic = errors.New("the peer's address is not a public internet addre
 // the address actually dialled (after DNS), so a peer whose name resolves to a router or NAS on this LAN, at first or
 // later (DNS rebinding), is refused. It follows no redirects and gives up after timeout.
 func PeerHTTPClient(timeout time.Duration) *http.Client {
-	dialer := &net.Dialer{
-		Timeout: 10 * time.Second,
-		Control: func(_, address string, _ syscall.RawConn) error {
-			ap, err := netip.ParseAddrPort(address)
-			if err != nil || !IsPublicAddr(ap.Addr()) {
-				return fmt.Errorf("%w: %s", ErrNotPublic, address)
-			}
-
-			return nil
-		},
-	}
+	dialer := publicOnlyDialer()
 
 	tr := &http.Transport{
 		Proxy:                  nil, // never through a proxy that could reach the LAN on the peer's behalf
@@ -150,6 +143,86 @@ func PeerHTTPClient(timeout time.Duration) *http.Client {
 	}
 
 	return &http.Client{Transport: tr, Timeout: timeout, CheckRedirect: noRedirects}
+}
+
+func publicOnlyDialer() *net.Dialer {
+	return &net.Dialer{
+		Timeout: 10 * time.Second,
+		Control: func(_, address string, _ syscall.RawConn) error {
+			ap, err := netip.ParseAddrPort(address)
+			if err != nil || !IsPublicAddr(ap.Addr()) {
+				return fmt.Errorf("%w: %s", ErrNotPublic, address)
+			}
+
+			return nil
+		},
+	}
+}
+
+// PinnedPeerHTTPClient is PeerHTTPClient for peers that serve HTTPS with a certificate made from their hub key (no domain
+// name, no certificate authority; hub design section 5.3). pin gives the key listed in the directory for a "host:port" (nil
+// when none is listed). A server with a pinned key is only talked to if the key in the certificate it presents is that key;
+// any other host (such as a Cloudflare Tunnel name) gets ordinary certificate checking.
+func PinnedPeerHTTPClient(timeout time.Duration, pin func(hostPort string) ed25519.PublicKey) *http.Client {
+	dialer := publicOnlyDialer()
+
+	tr := &http.Transport{
+		Proxy: nil,
+		DialTLSContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+			raw, err := dialer.DialContext(ctx, network, addr)
+			if err != nil {
+				return nil, err
+			}
+
+			var cfg *tls.Config
+
+			if key := pin(addr); key != nil {
+				cfg = pinnedTLSConfig(key)
+			} else {
+				host, _, _ := net.SplitHostPort(addr)
+				cfg = &tls.Config{MinVersion: tls.VersionTLS13, ServerName: host}
+			}
+
+			conn := tls.Client(raw, cfg)
+			if err := conn.HandshakeContext(ctx); err != nil {
+				raw.Close()
+				return nil, err
+			}
+
+			return conn, nil
+		},
+		TLSHandshakeTimeout:    10 * time.Second,
+		ResponseHeaderTimeout:  20 * time.Second,
+		MaxResponseHeaderBytes: 64 << 10,
+		MaxIdleConnsPerHost:    2,
+	}
+
+	return &http.Client{Transport: tr, Timeout: timeout, CheckRedirect: noRedirects}
+}
+
+// pinnedTLSConfig accepts a server only if the key in its certificate is key (the certificate itself, its name and its dates
+// mean nothing: it is made by the server for its own key).
+func pinnedTLSConfig(key ed25519.PublicKey) *tls.Config {
+	return &tls.Config{
+		MinVersion:         tls.VersionTLS13,
+		InsecureSkipVerify: true, // * replaced by the key check below
+		VerifyPeerCertificate: func(certs [][]byte, _ [][]*x509.Certificate) error {
+			if len(certs) == 0 {
+				return errors.New("the peer sent no certificate")
+			}
+
+			c, err := x509.ParseCertificate(certs[0])
+			if err != nil {
+				return err
+			}
+
+			if k, ok := c.PublicKey.(ed25519.PublicKey); !ok || !k.Equal(key) {
+				return errors.New("the peer's key is not the one the directory lists for it")
+			}
+
+			return nil
+		},
+	}
 }
 
 // noRedirects stops a client from following a redirect: a signed request must not be forwarded to another host, and a peer
@@ -172,4 +245,73 @@ func clean(s string, max int) string {
 	}
 
 	return string(out)
+}
+
+// LevelPeers picks, from the directory's peer list, the servers that serve levels at <base>/levels/v1 (the protocol of
+// smmarchive serve and of a server that shares its levels), as the addresses a level peer client asks. Other servers speak
+// /p2p/v1 and are left out. A server with an address that is not public, or a key that is not one, is left out too.
+func LevelPeers(list []Peer) []LevelSeed {
+	var out []LevelSeed
+
+	for _, p := range list {
+		if p.URL == nil || !strings.HasPrefix(*p.URL, "https://") || !strings.HasSuffix(*p.URL, "/levels/v1") || !IsPublicShareURL(*p.URL) {
+			continue
+		}
+
+		key, err := ParsePublicKey(p.PublicKey)
+		if err != nil {
+			continue
+		}
+
+		base := strings.TrimSuffix(*p.URL, "/levels/v1")
+
+		u, err := url.Parse(base)
+		if err != nil {
+			continue
+		}
+
+		port := u.Port()
+		if port == "" {
+			port = "443"
+		}
+
+		out = append(out, LevelSeed{ServerID: p.ServerID, FullArchive: p.FullArchive, Base: base, HostPort: net.JoinHostPort(u.Hostname(), port), Key: key})
+	}
+
+	return out
+}
+
+// LevelSeeds is LevelPeers without the servers that do not hold the whole archive.
+func LevelSeeds(list []Peer) []LevelSeed {
+	var out []LevelSeed
+
+	for _, s := range LevelPeers(list) {
+		if s.FullArchive {
+			out = append(out, s)
+		}
+	}
+
+	return out
+}
+
+// LevelSeed is a seed found through the directory: where it is, and the key its certificate must carry.
+type LevelSeed struct {
+	ServerID    string
+	FullArchive bool
+	Base        string // https://host[:port][/path], without /levels/v1
+	HostPort    string // host:port, as a connection to it is made
+	Key         ed25519.PublicKey
+}
+
+// PinnedHTTPClient is a PinnedPeerHTTPClient that pins each address to the key the directory lists for it.
+func (c *Client) PinnedHTTPClient(timeout time.Duration) *http.Client {
+	return PinnedPeerHTTPClient(timeout, func(hostPort string) ed25519.PublicKey {
+		for _, s := range LevelPeers(c.Peers()) {
+			if s.HostPort == hostPort {
+				return s.Key
+			}
+		}
+
+		return nil
+	})
 }

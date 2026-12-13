@@ -19,6 +19,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/PretendoNetwork/super-mario-maker/difficulty"
 	"github.com/PretendoNetwork/super-mario-maker/levelimport"
 	"github.com/PretendoNetwork/super-mario-maker/upstream"
 )
@@ -208,7 +209,7 @@ func (f *filler) draw(ctx context.Context) {
 		f.st.Draws++
 		f.mu.Unlock()
 
-		lvl, err := p.Src.RandomLevel(ctx, p.randIndex())
+		lvl, err := f.drawOne(ctx)
 		if err != nil {
 			if ctx.Err() != nil {
 				finish(nil)
@@ -248,6 +249,60 @@ func (f *filler) draw(ctx context.Context) {
 
 		f.keep(lvl)
 	}
+}
+
+// RangeSource is a Source that can also draw a random level from a clear-rate range (level seeds can; the archive's API
+// cannot). RandomInRange returns nil when it has no answer.
+type RangeSource interface {
+	RandomInRange(ctx context.Context, min, max float64, minAttempts int) *upstream.Level
+}
+
+// priorMinAttempts is the fewest attempts asked for when levels are banded by a difficulty score: the score of a level
+// with fewer is far from its clear rate, so it would usually belong to another band than the one asked for.
+const priorMinAttempts = 20
+
+// drawOne gets one candidate. A source that can be asked by clear rate is asked for the band that is furthest behind, so
+// a rare band does not wait for luck; otherwise, or when it has no answer, any random level is drawn.
+func (f *filler) drawOne(ctx context.Context) (*upstream.Level, error) {
+	p := f.p
+
+	if rs, ok := p.Src.(RangeSource); ok {
+		f.mu.Lock()
+		b := f.hungriest()
+		f.mu.Unlock()
+
+		if b >= 0 {
+			minAttempts := 1
+			if difficulty.Current.Strength > 0 {
+				minAttempts = priorMinAttempts
+			}
+
+			band := p.bands()[b]
+			if lvl := rs.RandomInRange(ctx, band.Min, band.Max, minAttempts); lvl != nil {
+				return lvl, nil
+			}
+		}
+	}
+
+	return p.Src.RandomLevel(ctx, p.randIndex())
+}
+
+// hungriest is the band with room whose files, fetched and queued, make up the smallest share of its target.
+func (f *filler) hungriest() int {
+	best, bestShare := -1, 0.0
+
+	for b := range f.queue {
+		if f.room(b) <= 0 {
+			continue
+		}
+
+		share := float64(f.counts[b]+f.inflight[b]+len(f.queue[b])) / float64(max(f.targets[b], 1))
+		if best < 0 || share < bestShare {
+			best, bestShare = b, share
+		}
+	}
+
+	return best
 }
 
 // keep sorts one drawn level into its band's queue, or counts why it is not wanted.

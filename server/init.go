@@ -25,6 +25,14 @@ func init() {
 		os.Exit(runIndexCommand(os.Args[2:]))
 	}
 
+	if len(os.Args) > 1 && os.Args[1] == "hub-check" {
+		os.Exit(runHubCheckCommand(os.Args[2:]))
+	}
+
+	if len(os.Args) > 1 && os.Args[1] == "import-archive" {
+		os.Exit(runArchiveCommand(os.Args[2:]))
+	}
+
 	if len(os.Args) > 1 && os.Args[1] == "cache" {
 		os.Exit(runCacheCommand(os.Args[2:]))
 	}
@@ -168,6 +176,9 @@ func init() {
 	// * Home/archive mode: the account service Cemu logs in to (see local.go)
 	startHomeAccount()
 
+	// * The imported archive files (data/archive.sqlite), used by fetching, sharing and seeding alike
+	openArchiveStore()
+
 	// * Home/archive mode: fetch archived levels on demand (see local.go)
 	startFetching()
 
@@ -176,6 +187,12 @@ func init() {
 
 	// * The SMM Hub network of home servers, when SMM_HUB_URL is set (see hub_local.go)
 	startHub()
+
+	// * The network's activity ledger, only with SMM_SHARE_ACTIVITY=1 (see activity_local.go)
+	startActivity()
+
+	// * Sharing the held archive levels with other servers, only with SMM_SHARE_LEVELS=1 (see levelshare_local.go)
+	startLevelShare()
 
 	// * The web page: level viewer and settings editor (see webui_local.go)
 	startWebUI()

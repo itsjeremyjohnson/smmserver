@@ -28,3 +28,4 @@ __pycache__/
 /server/**/testdata/*.bin
 /server/**/testdata/*.cdt
 /server/**/testdata/*.meta
+/server/data/

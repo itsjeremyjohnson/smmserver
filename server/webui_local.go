@@ -12,6 +12,7 @@ import (
 	"github.com/PretendoNetwork/super-mario-maker/difficulty"
 	"github.com/PretendoNetwork/super-mario-maker/globals"
 	"github.com/PretendoNetwork/super-mario-maker/hubclient"
+	"github.com/PretendoNetwork/super-mario-maker/peer"
 	"github.com/PretendoNetwork/super-mario-maker/pool"
 	"github.com/PretendoNetwork/super-mario-maker/webui"
 )
@@ -44,10 +45,16 @@ func startWebUI() {
 		SettingsPath:    filepath.Join(dataDirPath, "settings.env"),
 		Template:        settingsTemplate,
 		ValidateSetting: validateSetting,
+		PickFolder:      pickFolder,
+		Import:          &webui.ImportHooks{Start: startImport, State: func() any { return importState() }, Cancel: cancelImport},
 		Info: func() map[string]any {
 			info := map[string]any{"address": publicHost, "version": version}
 			if h := hubStatus(); h != nil {
 				info["hub"] = h
+			}
+
+			if n := archiveLevelCount(); n > 0 {
+				info["archiveLevels"] = n
 			}
 
 			return info
@@ -107,6 +114,10 @@ func validateSetting(key, value string) error {
 		if value != "0" && value != "1" {
 			return fmt.Errorf("must be 1 or 0")
 		}
+	case "SMM_PEERS":
+		_, err := peer.ParseList(value)
+
+		return err
 	case "SMM_HISTORY_LEVELS":
 		if v := strings.ToLower(value); v != "off" {
 			if n, err := strconv.Atoi(v); err != nil || n < 0 {
@@ -121,7 +132,7 @@ func validateSetting(key, value string) error {
 		if value != "" && value != "tunnel" && value != "forward" {
 			return fmt.Errorf("must be tunnel or forward")
 		}
-	case "SMM_PROXY_PORT", "SMM_ACCOUNT_PORT", "SMM_S3_PORT", "SMM_WEB_PORT", "SMM_SHARE_PORT","PN_SMM_AUTHENTICATION_SERVER_PORT", "PN_SMM_SECURE_SERVER_PORT":
+	case "SMM_PROXY_PORT", "SMM_ACCOUNT_PORT", "SMM_S3_PORT", "SMM_WEB_PORT", "SMM_SHARE_PORT", "PN_SMM_AUTHENTICATION_SERVER_PORT", "PN_SMM_SECURE_SERVER_PORT":
 		if n, err := strconv.Atoi(value); err != nil || n < 0 || n > 65535 {
 			return fmt.Errorf("must be a port number (0 to 65535)")
 		}
@@ -129,8 +140,8 @@ func validateSetting(key, value string) error {
 		_, err := database.ParseServerID(value)
 		return err
 	case "SMM_HUB_URL":
-		if value != "" && !strings.HasPrefix(value, "https://") && !strings.HasPrefix(value, "http://127.0.0.1") && !strings.HasPrefix(value, "http://localhost") {
-			return fmt.Errorf("must be an https URL")
+		if value != "" && !strings.EqualFold(value, "off") && value != "0" && !strings.HasPrefix(value, "https://") && !strings.HasPrefix(value, "http://127.0.0.1") && !strings.HasPrefix(value, "http://localhost") {
+			return fmt.Errorf("must be an https URL, or off")
 		}
 	case "SMM_HUB_ADMIN_KEY":
 		if value != "" {

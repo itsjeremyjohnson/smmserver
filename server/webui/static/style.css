@@ -45,3 +45,6 @@ dialog::backdrop{background:rgba(0,0,0,.55)}
 .setting .def{font-size:.82rem;color:var(--mut)}
 .bar{position:sticky;bottom:0;background:var(--bg);padding:.6rem 0;border-top:1px solid var(--line);display:flex;gap:.8rem;align-items:center}
 .bar button.primary{background:var(--acc);color:#fff;border-color:var(--acc)}
+
+#importLog { background: #111; color: #ddd; padding: .6em; max-height: 20em; overflow: auto; white-space: pre-wrap; font-size: .85em; }
+#importLog:empty { display: none; }

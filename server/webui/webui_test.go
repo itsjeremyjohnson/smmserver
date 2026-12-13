@@ -1,6 +1,7 @@
 package webui
 
 import (
+	"context"
 	"encoding/binary"
 	"net/http"
 	"net/http/httptest"
@@ -258,6 +259,72 @@ func TestGuardRefusesOtherSitesAndNonJSONPosts(t *testing.T) {
 	} {
 		if got := do(c.method, c.host, c.ctype, c.origin); got != c.code {
 			t.Errorf("%s: %d, want %d", name, got, c.code)
+		}
+	}
+}
+
+func TestImportRoutesPassThroughToTheServer(t *testing.T) {
+	var started, cancelled bool
+
+	h := New(Config{Template: template, Import: &ImportHooks{
+		Start: func(folder string, again bool) error {
+			if folder == "" {
+				return os.ErrNotExist
+			}
+
+			started = folder == `F:\SMM` && again
+
+			return nil
+		},
+		State:  func() any { return map[string]any{"running": started} },
+		Cancel: func() { cancelled = true },
+	}})
+
+	post := func(path, body string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest("POST", "http://localhost"+path, strings.NewReader(body))
+		r.Header.Set("Content-Type", "application/json")
+
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+
+		return w
+	}
+
+	if w := post("/api/import", `{"folder":""}`); w.Code != http.StatusBadRequest {
+		t.Fatalf("an import the server refuses answered %d, want 400", w.Code)
+	}
+
+	if w := post("/api/import", `{"folder":"F:\\SMM","again":true}`); w.Code != http.StatusOK || !started || !strings.Contains(w.Body.String(), `"running":true`) {
+		t.Fatalf("start: %d %s (started=%v)", w.Code, w.Body.String(), started)
+	}
+
+	if post("/api/import/cancel", `{}`); !cancelled {
+		t.Fatal("cancel did not reach the server")
+	}
+
+	// * a server without the import has no such routes
+	r := httptest.NewRequest("GET", "http://localhost/api/import", nil)
+	w := httptest.NewRecorder()
+	New(Config{Template: template}).ServeHTTP(w, r)
+
+	if w.Code == http.StatusOK && strings.Contains(w.Header().Get("Content-Type"), "json") {
+		t.Fatalf("the import route exists without hooks: %d", w.Code)
+	}
+}
+
+func TestFolderDialogOnlyAnswersThisPC(t *testing.T) {
+	h := New(Config{Template: template, PickFolder: func(context.Context) (string, error) { return `F:\SMM`, nil }})
+
+	for addr, want := range map[string]int{"192.0.2.1:5000": http.StatusForbidden, "127.0.0.1:5000": http.StatusOK, "[::1]:5000": http.StatusOK} {
+		r := httptest.NewRequest("POST", "http://localhost/api/pickfolder", strings.NewReader("{}"))
+		r.Header.Set("Content-Type", "application/json")
+		r.RemoteAddr = addr
+
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+
+		if w.Code != want {
+			t.Fatalf("%s: got %d, want %d", addr, w.Code, want)
 		}
 	}
 }

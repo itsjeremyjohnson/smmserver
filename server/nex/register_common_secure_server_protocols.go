@@ -100,6 +100,35 @@ func registerCommonSecureProtocols() {
 	commonDataStoreProtocol.InitializeObjectByPreparePostParam = datastore_db.InitializeObjectByPreparePostParam
 	commonDataStoreProtocol.InitializeObjectRatingWithSlot = datastore_db.InitializeObjectRatingWithSlot
 	commonDataStoreProtocol.RateObjectWithPassword = datastore_db.RateObjectWithPassword
+
+	// * what the network's activity ledger watches (nil hooks do nothing; see nex/datastore/super-mario-maker/activity.go)
+	commonDataStoreProtocol.OnAfterRateObject = func(packet nex.PacketInterface, target datastore_types.DataStoreRatingTarget, param datastore_types.DataStoreRateObjectParam, _ types.Bool) {
+		if hook := nex_datastore_super_mario_maker.OnRate; hook != nil {
+			hook(uint32(packet.Sender().PID()), uint64(target.DataID), uint8(target.Slot), int32(param.RatingValue))
+		}
+	}
+	commonDataStoreProtocol.OnAfterCompletePostObject = func(packet nex.PacketInterface, param datastore_types.DataStoreCompletePostParam) {
+		if hook := nex_datastore_super_mario_maker.OnUpload; hook != nil && bool(param.IsSuccess) {
+			hook(uint32(packet.Sender().PID()), uint64(param.DataID))
+		}
+	}
+	commonDataStoreProtocol.OnAfterDeleteObject = func(packet nex.PacketInterface, param datastore_types.DataStoreDeleteParam) {
+		if hook := nex_datastore_super_mario_maker.OnDelete; hook != nil {
+			hook(uint32(packet.Sender().PID()), uint64(param.DataID))
+		}
+	}
+	commonDataStoreProtocol.OnAfterRateObjects = func(packet nex.PacketInterface, targets types.List[datastore_types.DataStoreRatingTarget], params types.List[datastore_types.DataStoreRateObjectParam], _ types.Bool, _ types.Bool) {
+		hook := nex_datastore_super_mario_maker.OnRate
+		if hook == nil {
+			return
+		}
+
+		for i := range targets {
+			if i < len(params) {
+				hook(uint32(packet.Sender().PID()), uint64(targets[i].DataID), uint8(targets[i].Slot), int32(params[i].RatingValue))
+			}
+		}
+	}
 	commonDataStoreProtocol.DeleteObjectByDataID = datastore_db.DeleteObjectByDataID
 
 	globals.DatastoreCommon = commonDataStoreProtocol

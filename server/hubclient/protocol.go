@@ -11,9 +11,12 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
+	"errors"
 	"fmt"
+	"net/http"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // Headers of a signed request.
@@ -252,4 +255,26 @@ func isShortText(s string) bool {
 	}
 
 	return true
+}
+
+// SignatureWindow is how far a signed request's timestamp may be from this machine's clock.
+const SignatureWindow = 5 * time.Minute
+
+// VerifyRequest checks the headers of a signed request (see SignHeaders) against the public key of the server that sent it.
+func VerifyRequest(pub ed25519.PublicKey, method, pathWithQuery string, h http.Header, body []byte, now time.Time) error {
+	ts, err := strconv.ParseInt(h.Get(HeaderTimestamp), 10, 64)
+	if err != nil {
+		return errors.New("no timestamp")
+	}
+
+	if d := now.Sub(time.Unix(ts, 0)); d > SignatureWindow || d < -SignatureWindow {
+		return errors.New("the timestamp is too far from this machine's clock")
+	}
+
+	sig, err := base64.StdEncoding.DecodeString(h.Get(HeaderSignature))
+	if err != nil || len(pub) != ed25519.PublicKeySize || !ed25519.Verify(pub, SignedText(method, pathWithQuery, ts, body), sig) {
+		return errors.New("bad signature")
+	}
+
+	return nil
 }

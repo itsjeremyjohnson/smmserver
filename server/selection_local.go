@@ -277,6 +277,14 @@ func startSelection() {
 	}
 
 	if fetchPool != nil {
+		// * the game waits for the answer: after this long it gets what has arrived, and the rest follows
+		nex_datastore_super_mario_maker.EnsureMaker = func(pid uint64) {
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+
+			fetchPool.FetchMaker(ctx, int64(pid))
+		}
+
 		nex_datastore_super_mario_maker.EnsureRecord = func(id uint64) {
 			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			defer cancel()

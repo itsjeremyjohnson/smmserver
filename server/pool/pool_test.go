@@ -143,6 +143,60 @@ func setup(t *testing.T, f *fake) (*pool.Pool, *sql.DB) {
 	}, db
 }
 
+// ranged is a fake that, like a level seed, can be asked for a clear-rate range.
+type ranged struct {
+	*fake
+	asked [][2]float64
+}
+
+func (r *ranged) RandomInRange(_ context.Context, min, max float64, _ int) *upstream.Level {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	r.asked = append(r.asked, [2]float64{min, max})
+
+	// * a different one each time, spread over the range
+	var in []*upstream.Level
+
+	for _, l := range r.levels {
+		if l.ClearRate >= min && l.ClearRate < max {
+			in = append(in, l)
+		}
+	}
+
+	if len(in) == 0 {
+		return nil
+	}
+
+	c := *in[len(r.asked)*7%len(in)]
+
+	return &c
+}
+
+func TestFillAsksARangeSourceForTheBandsItNeeds(t *testing.T) {
+	f := &ranged{fake: newFake(t)}
+	p, _ := setup(t, f.fake)
+	p.Src = f
+
+	st, err := p.Fill(context.Background())
+	if err != nil {
+		t.Fatalf("%v %+v", err, st)
+	}
+
+	if f.randomCalls != 0 {
+		t.Errorf("%d blind draws, want none", f.randomCalls)
+	}
+
+	bands := map[[2]float64]bool{}
+	for _, a := range f.asked {
+		bands[a] = true
+	}
+
+	if len(bands) != len(pool.DefaultBands) {
+		t.Errorf("ranges asked for: %v", bands)
+	}
+}
+
 func TestFillStocksEveryBandAndDownloadsOnlyWhatItKeeps(t *testing.T) {
 	f := newFake(t)
 	p, db := setup(t, f)

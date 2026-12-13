@@ -91,6 +91,7 @@ type Level struct {
 	WorldRecordMs         int64
 	WorldRecordHolderNNID string
 	Stars                 int64
+	SHA256                string // hex SHA-256 of the level file, when the source knows it (level seeds do)
 
 	// * only the per-level answer (Client.Level) carries these; the random-level answer has no PIDs
 	WorldRecordPID     int64 // who holds the world record
@@ -133,6 +134,7 @@ type levelJSON struct {
 	WRCreatedAt string  `json:"world_record_created_time"`
 	WRUpdatedAt string  `json:"world_record_updated_time"`
 	Stars       flexInt `json:"stars"`
+	SHA256      string  `json:"sha256"`
 	Error       string  `json:"error"`
 }
 
@@ -145,6 +147,7 @@ func (j levelJSON) level() (*Level, error) {
 		URL: j.URL, Name: j.Name, Creator: j.Creator, LevelID: int64(j.LevelID), CreatorID: int64(j.CreatorID),
 		Clears: int64(j.Clears), Failures: int64(j.Failures), TotalAttempts: int64(j.Attempts),
 		ClearRate: float64(j.ClearRate), WorldRecordMs: int64(j.WRms), WorldRecordHolderNNID: j.WRNNID, Stars: int64(j.Stars),
+		SHA256: strings.ToLower(j.SHA256),
 	}
 
 	l.CreatorMii, l.WorldRecordMii, l.FirstClearMii = decodeMii(j.CreatorMii), decodeMii(j.WRBestMii), decodeMii(j.WRFirstMii)

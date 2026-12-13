@@ -29,6 +29,10 @@ func UploadCourseRecord(err error, packet nex.PacketInterface, callID uint32, pa
 		return nil, nexError
 	}
 
+	if OnCourseRecord != nil {
+		OnCourseRecord(uint32(client.PID()), uint64(param.DataID), int32(param.Score))
+	}
+
 	rmcResponse := nex.NewRMCSuccess(globals.SecureEndpoint, nil)
 	rmcResponse.ProtocolID = datastore_super_mario_maker.ProtocolID
 	rmcResponse.MethodID = datastore_super_mario_maker.MethodUploadCourseRecord

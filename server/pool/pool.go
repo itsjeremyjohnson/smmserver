@@ -227,6 +227,9 @@ type Pool struct {
 	boosting atomic.Bool // a Boost is running
 
 	mu     sync.Mutex // serialises on-demand imports
+
+	makerMu sync.Mutex
+	makers  map[int64]*makerRun // levels of one maker being downloaded, or downloaded lately
 	missMu sync.Mutex
 	misses map[int64]time.Time
 

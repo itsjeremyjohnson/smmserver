@@ -19,12 +19,15 @@ import (
 	"time"
 
 	"github.com/PretendoNetwork/nex-go/v2/types"
+	"github.com/PretendoNetwork/super-mario-maker/archive"
 	"github.com/PretendoNetwork/super-mario-maker/consoleproxy"
 	"github.com/PretendoNetwork/super-mario-maker/database"
 	"github.com/PretendoNetwork/super-mario-maker/difficulty"
 	"github.com/PretendoNetwork/super-mario-maker/globals"
 	"github.com/PretendoNetwork/super-mario-maker/homeaccount"
+	"github.com/PretendoNetwork/super-mario-maker/hubclient"
 	"github.com/PretendoNetwork/super-mario-maker/levelimport"
+	"github.com/PretendoNetwork/super-mario-maker/peer"
 	"github.com/PretendoNetwork/super-mario-maker/pool"
 	"github.com/PretendoNetwork/super-mario-maker/s3local"
 	"github.com/PretendoNetwork/super-mario-maker/upstream"
@@ -46,6 +49,7 @@ import (
 //	SMM_CASTLE_FINISHER the last level of a 100 Mario Challenge is a castle (default 1; 0 = any level)
 //	SMM_HISTORY_LEVELS  how many of each player's most recently played levels to remember so lists skip them (default 1000; off = none)
 //	SMM_FETCH_API / SMM_FETCH_WAYBACK  override the two upstream services
+//	SMM_PEERS         level seeds (https://host, comma separated) asked for levels before the archive services (default: none)
 //	SMM_BIND_HOST     bind the HTTP services (S3, account) to one address, e.g. 127.0.0.1 (default: all; the NEX UDP ports always bind all)
 //	SMM_ACCOUNT_PORT  port of the built-in account service for Cemu (default 8080, 0 = off)
 //	secrets.json      generated on first run if PN_NEX_TOKEN_AES_KEY / PN_NEX_PASSWORD_SECRET are not set
@@ -341,6 +345,8 @@ func startHomeAccount() {
 		os.Exit(1)
 	}
 
+	homeService = svc // the activity ledger names players by PNID (see activity_local.go)
+
 	handler := mountSeedPage(svc)
 
 	go http.Serve(ln, handler) //nolint:errcheck
@@ -504,6 +510,65 @@ func cacheLabel(m *pool.CacheManifest) string {
 	return fmt.Sprintf("of random levels (fingerprint %s)", m.Fingerprint)
 }
 
+// archiveStore is the imported archive files, when there are any. Sharing serves levels from it and reports them as held.
+var archiveStore *archive.Store
+
+// openArchiveStore opens the imported archive files into archiveStore, when there are any (and the store can be opened).
+func openArchiveStore() {
+	if archiveStore != nil {
+		return
+	}
+
+	path := filepath.Join(dataDirPath, archive.FileName)
+	if _, err := os.Stat(path); err != nil && getenv("SMM_BACKFILL", "0") != "1" {
+		return
+	}
+
+	st, err := archive.Open(path, strings.TrimSpace(os.Getenv("SMM_ARCHIVE_DIR")))
+	if err != nil {
+		globals.Logger.Warningf("Cannot open %s: %v; the archive files are not used", path, err)
+
+		return
+	}
+
+	// * an empty store is wanted when this server is about to fill it from the network (SMM_BACKFILL=1)
+	if n, _, err := st.Count(); err != nil || (n == 0 && getenv("SMM_BACKFILL", "0") != "1") {
+		_ = st.Close()
+
+		return
+	}
+
+	if _, err := os.Stat(st.Dir()); err != nil && st.Dir() != "" {
+		globals.Logger.Warningf("The imported archive files were in %s, which cannot be read now (is the drive plugged in?). Set SMM_ARCHIVE_DIR to where they are. Until then levels come from other servers and the public archive services", st.Dir())
+	}
+
+	globals.Logger.Infof("Archive files in use, read in place: %s", st.Describe())
+
+	archiveStore = st
+}
+
+// openArchiveSource puts the imported archive files in front of inner, when there are any.
+func openArchiveSource(inner archive.Inner, check func([]byte) error) *archive.Source {
+	st := archiveStore
+	if st == nil {
+		return nil
+	}
+
+	return &archive.Source{Store: st, Inner: inner, Check: check, Logf: func(f string, a ...any) { globals.Logger.Warningf(f, a...) }}
+}
+
+// levelPeers reads SMM_PEERS (a bad value is reported and ignored).
+func levelPeers() []string {
+	peers, err := peer.ParseList(getenv("SMM_PEERS", ""))
+	if err != nil {
+		globals.Logger.Warningf("SMM_PEERS: %v; no peers are used", err)
+
+		return nil
+	}
+
+	return peers
+}
+
 // startFetching enables on-demand fetching from the public archive: a background pool that keeps every clear-rate
 // band stocked, and a hook that fetches a level when the game asks for an ID the catalog does not have. Needs the
 // catalog open and the built-in S3 (the downloaded files must land in the folder the S3 serves).
@@ -530,6 +595,62 @@ func startFetching() {
 	client := upstream.New(api, wayback, 0, 0)
 	client.Logf = func(f string, a ...any) { globals.Logger.Infof(f, a...) }
 
+	// * SMM_PEERS: level seeds asked before the API and the Wayback Machine, so a level one of them holds costs the archive nothing
+	var src pool.Source = client
+
+	peers := levelPeers()
+	directory := prepareHub()
+	check := func(b []byte) error { _, err := levelimport.Split(b); return err }
+
+	if len(peers) > 0 || directory != nil {
+		pc := peer.New(client, peers, check)
+		pc.Logf = func(f string, a ...any) { globals.Logger.Warningf(f, a...) }
+		src = pc
+
+		if len(peers) > 0 {
+			globals.Logger.Infof("Asking %d level peer(s) before the archive services: %s", len(peers), strings.Join(peers, ", "))
+		}
+
+		// * the network's directory lists seeds (servers holding the whole archive); they are asked too, over a client
+		// * that never connects to a private address
+		if directory != nil {
+			// * seeds (servers with the whole archive) are asked for records and levels; any server that shares its levels can
+			// * be named by a seed as a holder of one
+			pc.Dynamic = func() []string {
+				var out []string
+
+				for _, s := range hubclient.LevelSeeds(directory.Peers()) {
+					if s.ServerID != directory.Status().ServerID { // a server does not ask itself
+						out = append(out, s.Base)
+					}
+				}
+
+				return out
+			}
+
+			pc.Holder = func(serverID string) (string, bool) {
+				for _, s := range hubclient.LevelPeers(directory.Peers()) {
+					if s.ServerID == serverID {
+						return s.Base, true
+					}
+				}
+
+				return "", false
+			}
+
+			// * a server on a plain address (https://IP:port) has no certificate from an authority: its certificate is made
+			// * from its hub key, and must carry the key the directory lists for it
+			pc.DynamicHTTP = directory.PinnedHTTPClient(20 * time.Second)
+
+			globals.Logger.Infof("Level seeds listed by the network's directory are asked before the archive services too")
+		}
+	}
+
+	// * data/archive.sqlite (from "smm-server import-archive"): the Archive Team's 7z files, read in place, are asked first
+	if as := openArchiveSource(src, check); as != nil {
+		src = as
+	}
+
 	target, err := strconv.Atoi(getenv("SMM_POOL_TARGET", "1000"))
 	if err != nil || target < 0 {
 		globals.Logger.Warningf("SMM_POOL_TARGET must be a number >= 0; using 1000")
@@ -537,7 +658,7 @@ func startFetching() {
 	}
 
 	p := &pool.Pool{
-		DB: database.DB, Src: client, TargetPerBand: target,
+		DB: database.DB, Src: src, TargetPerBand: target,
 		Import: levelimport.Options{CoursesDir: coursesDirPath},
 		Logf:   func(f string, a ...any) { globals.Logger.Infof(f, a...) },
 	}
@@ -779,6 +900,9 @@ const settingsTemplate = `# Settings for the Super Mario Maker home server. Remo
 
 # Fetch levels from the public archive (api.bobac-analytics.com and web.archive.org) while you play. 0 = fully offline.
 #SMM_FETCH=1
+# Level seeds: other servers that share the levels they hold. They are asked first, so a level they have costs the archive
+# services nothing. One or more addresses, separated by commas, for example https://seed.example.com
+#SMM_PEERS=
 # Levels to keep ready in each of 4 clear-rate bands (the first download takes roughly 5 minutes per 100 levels).
 #SMM_POOL_TARGET=1000
 # Slow growth afterwards: add this many levels per band every so often, up to a maximum per band. SMM_POOL_GROW_EVERY=0 stops it.
@@ -846,9 +970,10 @@ const settingsTemplate = `# Settings for the Super Mario Maker home server. Remo
 # Levels already uploaded keep the ID they have; new ones use the new range.
 #SMM_SERVER_ID=A3F2
 
-# SMM Hub: a network of home servers (github.com/littlefreak3000/smmhub). Empty = off. When set, this server joins the network's
-# directory, which gives it a server ID no other server has (it replaces SMM_SERVER_ID). Needs SMM_PROXY_PRETENDO=1.
-#SMM_HUB_URL=
+# SMM Hub: the network of home servers (github.com/littlefreak3000/smmhub). On by default: this server joins the network's directory,
+# which gives it a server ID no other server has (it replaces SMM_SERVER_ID), and can then get levels from other servers. It shares
+# nothing of its own unless you turn that on below. To use another hub, put its address here; "off" leaves the network. Needs SMM_PROXY_PRETENDO=1.
+#SMM_HUB_URL=https://smmhub.littlefreak3000.workers.dev
 # The public key of the network's admin, who signs its releases and ban lists. Leave empty to use the built-in one.
 #SMM_HUB_ADMIN_KEY=
 # Copy the metadata of every archived level from the network, a few thousand levels at a time, so lists draw from the whole
@@ -859,6 +984,27 @@ const settingsTemplate = `# Settings for the Super Mario Maker home server. Remo
 # (SMM_SHARE_MODE=forward). Only the sharing routes are on that port, never the services the console uses. Empty = do not share.
 #SMM_SHARE_URL=
 #SMM_SHARE_PORT=8090
+# Give levels back to other servers, the way a torrent client does (needs SMM_HUB_URL). Off by default: without it this server only
+# downloads and announces no address. On: the router (UPnP) opens one random high port, the network's directory learns this
+# server's address, and other servers can download the archived levels it holds from it (and learn each other's addresses, as
+# with torrents). With the archive files imported (smm-server import-archive) and the whole archive present, it also answers as a
+# seed. Set SMM_SHARE_LEVELS_PORT to choose the port (0 = random, kept in data/share_port.txt).
+#SMM_SHARE_LEVELS=0
+#SMM_SHARE_LEVELS_PORT=0
+# Say that this server holds the whole archive without comparing (for the first seed of a network, or before a release exists).
+#SMM_ACT_AS_SEED=0
+# Collect the whole archive from the network, slowly, instead of from archive files: with SMM_SHARE_LEVELS=1 this server asks the seeds
+# for the levels it lacks, one after another (SMM_BACKFILL_PAUSE between two levels, default 500ms: about two months for all 10.5 million), keeps
+# them in 1 GB files in data/collected/, and when it has them all it becomes a seed like any other. Stops by itself when done.
+#SMM_BACKFILL=0
+#SMM_BACKFILL_PAUSE=500ms
+# Record what happens on this server in a ledger the network shares (needs SMM_HUB_URL): plays, clear times and stars of players with
+# a real Pretendo account, by their public username (never the player ID), in a signed ledger in data/ledger. The ledgers of other
+# servers are copied and everything is added up into network totals. Off by default. A server that also shares its levels
+# (SMM_SHARE_LEVELS=1) hands its ledger and the ledgers it copied to other servers; anyone who copies them sees the usernames.
+#SMM_SHARE_ACTIVITY=0
+# The folder with the archive 7z files, if the drive letter changed since smm-server import-archive (empty = where they were imported from).
+#SMM_ARCHIVE_DIR=
 #SMM_SHARE_MODE=tunnel
 `
 

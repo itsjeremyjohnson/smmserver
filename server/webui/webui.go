@@ -4,6 +4,7 @@
 package webui
 
 import (
+	"context"
 	"database/sql"
 	"embed"
 	"encoding/json"
@@ -31,9 +32,18 @@ type Config struct {
 	CoursesDir      string
 	UploadsDir      string // where levels players upload are kept (tried after CoursesDir)
 	SettingsPath    string
-	Template        string                        // the commented settings template
-	ValidateSetting func(key, value string) error // optional: judgement only the server can make
-	Info            func() map[string]any         // optional: facts for the status line (addresses, ports)
+	Template        string                                    // the commented settings template
+	ValidateSetting func(key, value string) error             // optional: judgement only the server can make
+	Info            func() map[string]any                     // optional: facts for the status line (addresses, ports)
+	Import          *ImportHooks                              // optional: importing the archive files from the page
+	PickFolder      func(ctx context.Context) (string, error) // optional: opens a folder dialog on this PC ("" = the user cancelled)
+}
+
+// ImportHooks is the archive import the page can start. The server does the work; the page asks and shows how far it is.
+type ImportHooks struct {
+	Start  func(folder string, again bool) error
+	State  func() any
+	Cancel func()
 }
 
 type server struct {
@@ -60,6 +70,15 @@ func New(cfg Config) http.Handler {
 	mux.HandleFunc("GET /api/levels", s.levels)
 	mux.HandleFunc("GET /api/level/{id}", s.level)
 	mux.HandleFunc("GET /api/status", s.status)
+
+	if cfg.Import != nil {
+		mux.HandleFunc("GET /api/import", s.importState)
+		mux.HandleFunc("POST /api/import", s.importStart)
+		mux.HandleFunc("POST /api/import/cancel", s.importCancel)
+	}
+
+	mux.HandleFunc("POST /api/pickfolder", s.pickFolder)
+
 	mux.HandleFunc("GET /thumb/{id}", s.thumb)
 	mux.Handle("GET /", files)
 
@@ -197,6 +216,58 @@ func (s *server) status(w http.ResponseWriter, _ *http.Request) {
 	}
 
 	writeJSON(w, http.StatusOK, out)
+}
+
+// ---- archive import ----
+
+func (s *server) importState(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, s.cfg.Import.State())
+}
+
+func (s *server) importStart(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Folder string `json:"folder"`
+		Again  bool   `json:"again"`
+	}
+
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&body); err != nil {
+		fail(w, http.StatusBadRequest, "not JSON")
+		return
+	}
+
+	if err := s.cfg.Import.Start(body.Folder, body.Again); err != nil {
+		fail(w, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	s.importState(w, r)
+}
+
+func (s *server) importCancel(w http.ResponseWriter, r *http.Request) {
+	s.cfg.Import.Cancel()
+	s.importState(w, r)
+}
+
+// pickFolder opens the PC's own folder dialog. It only answers a page opened on this PC: the dialog appears on the screen of the
+// machine running the server, which is useless (and an annoyance) for anyone else.
+func (s *server) pickFolder(w http.ResponseWriter, r *http.Request) {
+	if host, _, err := net.SplitHostPort(r.RemoteAddr); err != nil || !net.ParseIP(host).IsLoopback() {
+		fail(w, http.StatusForbidden, "the folder dialog opens on the PC that runs the server, so it only works from this PC; type the folder instead")
+		return
+	}
+
+	if s.cfg.PickFolder == nil {
+		fail(w, http.StatusNotImplemented, "this server cannot open a folder dialog; type the folder instead")
+		return
+	}
+
+	dir, err := s.cfg.PickFolder(r.Context())
+	if err != nil {
+		fail(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+
+	writeJSON(w, http.StatusOK, map[string]string{"folder": dir})
 }
 
 // ---- levels ----

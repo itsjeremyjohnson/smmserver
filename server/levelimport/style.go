@@ -87,3 +87,26 @@ func FixStyles(db *sql.DB, coursesDir string) (int, error) {
 
 	return len(wrong), tx.Commit()
 }
+
+// UnreportedLevels returns up to limit archive levels whose file was fetched after the given position (a level_sources.fetched
+// text and a data ID; empty and 0 start from the beginning), oldest first, with the position of the last one. A level is
+// shared once its file is here: stubs (listed but not fetched) have no fetched time and are left out.
+func UnreportedLevels(db *sql.DB, afterFetched string, afterID int64, limit int) (ids []int64, fetched string, id int64, err error) {
+	rows, err := db.Query(`SELECT data_id, CAST(fetched AS TEXT) FROM datastore.level_sources
+		WHERE fetched IS NOT NULL AND (CAST(fetched AS TEXT) > $1 OR (CAST(fetched AS TEXT) = $1 AND data_id > $2))
+		ORDER BY CAST(fetched AS TEXT), data_id LIMIT $3`, afterFetched, afterID, limit)
+	if err != nil {
+		return nil, "", 0, err
+	}
+	defer rows.Close()
+
+	for rows.Next() {
+		if err := rows.Scan(&id, &fetched); err != nil {
+			return nil, "", 0, err
+		}
+
+		ids = append(ids, id)
+	}
+
+	return ids, fetched, id, rows.Err()
+}

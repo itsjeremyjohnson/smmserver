@@ -10,10 +10,19 @@ import (
 	"github.com/PretendoNetwork/super-mario-maker/globals"
 )
 
+// EnsureMaker, when set, brings the levels of a player into the catalog before they are listed.
+var EnsureMaker func(pid uint64)
+
 func FollowingsLatestCourseSearchObject(err error, packet nex.PacketInterface, callID uint32, param datastore_types.DataStoreSearchParam, extraData types.List[types.String]) (*nex.RMCMessage, *nex.Error) {
 	if err != nil {
 		globals.Logger.Error(err.Error())
 		return nil, nex.NewError(nex.ResultCodes.DataStore.Unknown, err.Error())
+	}
+
+	// * one owner is the list of a maker's courses: get the ones this server does not have yet (the list of the players
+	// * somebody follows names many, and is not worth that many downloads)
+	if EnsureMaker != nil && len(param.OwnerIDs) == 1 {
+		EnsureMaker(uint64(param.OwnerIDs[0]))
 	}
 
 	pRankingResults := types.NewList[datastore_super_mario_maker_types.DataStoreCustomRankingResult]()
@@ -63,6 +72,8 @@ func FollowingsLatestCourseSearchObject(err error, packet nex.PacketInterface, c
 			pRankingResults = append(pRankingResults, results[j])
 		}
 	}
+
+	globals.Tracef("FollowingsLatestCourseSearchObject owners=%v range=%d+%d option=%#x: %d courses", param.OwnerIDs, param.ResultRange.Offset, param.ResultRange.Length, param.ResultOption, len(pRankingResults))
 
 	rmcResponseStream := nex.NewByteStreamOut(globals.SecureServer.LibraryVersions, globals.SecureServer.ByteStreamSettings)
 

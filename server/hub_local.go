@@ -22,9 +22,27 @@ import (
 // version is this build's version, set by tools/build-release.mjs (-ldflags "-X main.version=..."); "dev" otherwise.
 var version = "dev"
 
-// defaultHubAdminKey is the public key of the network's admin (who signs releases and moderation lists). Empty until the
-// network has one; SMM_HUB_ADMIN_KEY overrides it.
-const defaultHubAdminKey = ""
+// defaultHubURL is the directory every server joins unless SMM_HUB_URL names another (or says off). Whoever runs their own hub
+// only changes that one setting.
+const defaultHubURL = "https://smmhub.littlefreak3000.workers.dev"
+
+// hubURL is the directory this server uses: SMM_HUB_URL, the built-in one when it is empty, "" when it is turned off (off, 0 or no).
+func hubURL() string {
+	v := strings.TrimSpace(os.Getenv("SMM_HUB_URL"))
+
+	switch strings.ToLower(v) {
+	case "":
+		return defaultHubURL
+	case "off", "0", "no":
+		return ""
+	}
+
+	return v
+}
+
+// defaultHubAdminKey is the public key of the network's admin (who signs releases and moderation lists). It can only check
+// signatures, never make them. SMM_HUB_ADMIN_KEY overrides it (for a hub run by someone else).
+const defaultHubAdminKey = "rWTSc2fFiMaeRaCPX2mgRklixI82haf9rbrWM7Cr8IM="
 
 var (
 	hub         *hubclient.Client // the connection to the SMM Hub directory, or nil when it is off
@@ -36,7 +54,7 @@ var (
 	hubStarting bool // the first download at startup is running
 )
 
-// prepareHub makes the hub client named by SMM_HUB_URL without contacting anything yet; nil when the hub is off. The hub
+// prepareHub makes the hub client named by SMM_HUB_URL without contacting anything yet; nil when the hub is off (SMM_HUB_URL=off). The hub
 // needs Pretendo pass-through, so that every player has a real Pretendo account.
 func prepareHub() *hubclient.Client {
 	if hubPrepared {
@@ -45,13 +63,13 @@ func prepareHub() *hubclient.Client {
 
 	hubPrepared = true
 
-	hubURL := strings.TrimSpace(os.Getenv("SMM_HUB_URL"))
-	if hubURL == "" {
+	url := hubURL()
+	if url == "" {
 		return nil
 	}
 
 	if getenv("SMM_PROXY_PRETENDO", "1") == "0" {
-		globals.Logger.Warningf("SMM_HUB_URL is set but the hub needs Pretendo pass-through (SMM_PROXY_PRETENDO=1), so every player has a real Pretendo account; the hub stays off")
+		globals.Logger.Infof("The hub needs Pretendo pass-through (SMM_PROXY_PRETENDO=1), so every player has a real Pretendo account; the hub stays off")
 
 		return nil
 	}
@@ -90,7 +108,7 @@ func prepareHub() *hubclient.Client {
 	explicit := strings.TrimSpace(os.Getenv("SMM_SERVER_ID"))
 
 	c, err := hubclient.New(hubclient.Config{
-		URL:      hubURL,
+		URL:      url,
 		DataDir:  dataDirPath,
 		Version:  version,
 		Mode:     mode,
@@ -231,7 +249,7 @@ func startHub() {
 		return
 	}
 
-	globals.Logger.Infof("Hub: connecting to %s (this server's key: %s)", strings.TrimSpace(os.Getenv("SMM_HUB_URL")), c.PublicKey())
+	globals.Logger.Infof("Hub: connecting to %s (this server's key: %s)", hubURL(), c.PublicKey())
 
 	go c.Run(context.Background())
 

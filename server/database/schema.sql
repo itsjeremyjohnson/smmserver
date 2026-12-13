@@ -165,6 +165,13 @@ CREATE TABLE IF NOT EXISTS pid_remap (
 	moved TIMESTAMP
 );
 
+-- Owners of levels that other servers' players uploaded (database/standin.go). The game wants a numeric owner on every course;
+-- a player of another server has none here, so their PNID gets a number from 2,000,000,000 up that is only used on this server.
+CREATE TABLE IF NOT EXISTS standin_owners (
+	pnid TEXT PRIMARY KEY COLLATE NOCASE,
+	pid INTEGER NOT NULL UNIQUE
+);
+
 -- IDs of levels players upload start at 2^32 (4294967296): the second group of their course ID is not 0000, which no archived
 -- level has (archive IDs are below 2^32), so an uploaded level can never get the ID of an archived one. AUTOINCREMENT hands
 -- out max(seq, max rowid)+1, so importing archive levels (explicit IDs below 2^32) never moves the counter. The server also raises
