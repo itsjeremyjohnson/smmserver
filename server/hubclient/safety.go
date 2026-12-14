@@ -306,7 +306,7 @@ type LevelSeed struct {
 // PinnedHTTPClient is a PinnedPeerHTTPClient that pins each address to the key the directory lists for it.
 func (c *Client) PinnedHTTPClient(timeout time.Duration) *http.Client {
 	return PinnedPeerHTTPClient(timeout, func(hostPort string) ed25519.PublicKey {
-		for _, s := range LevelPeers(c.Peers()) {
+		for _, s := range LevelPeers(c.listedPeers()) {
 			if s.HostPort == hostPort {
 				return s.Key
 			}

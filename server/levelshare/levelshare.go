@@ -28,6 +28,7 @@ import (
 
 	"github.com/PretendoNetwork/super-mario-maker/hubclient"
 	"github.com/PretendoNetwork/super-mario-maker/ledger"
+	"github.com/PretendoNetwork/super-mario-maker/redact"
 	"github.com/PretendoNetwork/super-mario-maker/upnp"
 )
 
@@ -348,6 +349,7 @@ func serve(ctx context.Context, hub Hub, port int, logf func(string, ...any)) (n
 			}
 
 			hub.SetShare(fmt.Sprintf("https://%s:%d/levels/v1", ip, port), hubclient.ModeForward)
+			redact.SetSelf(ip.String())
 
 			if ip != last {
 				logf("sharing: port %d is open to the internet at %s; other servers can fetch the levels this server holds", port, ip)

@@ -11,6 +11,7 @@ import (
 	"github.com/PretendoNetwork/plogger-go"
 	"github.com/PretendoNetwork/super-mario-maker/database"
 	"github.com/PretendoNetwork/super-mario-maker/globals"
+	"github.com/PretendoNetwork/super-mario-maker/redact"
 	"github.com/joho/godotenv"
 
 	"github.com/PretendoNetwork/nex-go/v2"
@@ -54,6 +55,7 @@ func init() {
 		os.Exit(0)
 	}
 
+	plogger.Filter = redact.Message // other people's IP addresses stay out of the log lines and the log files
 	globals.Logger = plogger.NewLogger()
 
 	var err error

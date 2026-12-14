@@ -17,6 +17,7 @@ import (
 	"github.com/PretendoNetwork/super-mario-maker/hubclient"
 	"github.com/PretendoNetwork/super-mario-maker/hubsync"
 	"github.com/PretendoNetwork/super-mario-maker/index"
+	"github.com/PretendoNetwork/super-mario-maker/redact"
 )
 
 // version is this build's version, set by tools/build-release.mjs (-ldflags "-X main.version=..."); "dev" otherwise.
@@ -137,6 +138,7 @@ func prepareHub() *hubclient.Client {
 	}
 
 	hub = c
+	redact.SetLookup(c.ServerAt) // the logs name a listed server by its ID, not its address
 
 	return c
 }

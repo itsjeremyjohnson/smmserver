@@ -182,6 +182,9 @@ git subtree pull --prefix=server upstream main -m "Merge upstream"
 server. SQLite keeps recent changes in `catalog.sqlite-wal` while the server runs. Never delete the `-wal` or `-shm`
 files by hand.
 
+`data/log/` and the console never show other people's IP addresses: a server listed by the hub appears as `server 39F2` and
+any other address as `visitor 3fa1` (a code that changes each run). Addresses on your own network are shown as they are.
+
 ## Licence
 
 AGPL-3.0, like the project it is forked from ([LICENSE](LICENSE)). If you run a changed version for other people, you

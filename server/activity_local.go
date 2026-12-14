@@ -268,8 +268,14 @@ func fetchUploadedLevel(ctx context.Context, httpc *http.Client, c *hubclient.Cl
 		if err != nil {
 			lastErr = err
 
+			if hubclient.Unreachable(err) {
+				c.PeerFailed(p.Base)
+			}
+
 			continue
 		}
+
+		c.PeerOK(p.Base)
 
 		b, err := io.ReadAll(io.LimitReader(res.Body, 4<<20+1))
 		res.Body.Close()
@@ -348,7 +354,14 @@ func runActivity(ctx context.Context, c *hubclient.Client) {
 
 		for _, p := range peers[:min(len(peers), activityPeers)] {
 			n, err := activityStore.Pull(ctx, &ledger.Client{Base: p.Base, HTTP: pinned}, keyOf, id)
-			if err != nil {
+			switch {
+			case err == nil:
+				c.PeerOK(p.Base)
+			case hubclient.Unreachable(err):
+				if first, retry := c.PeerFailed(p.Base); first {
+					globals.Logger.Warningf("activity: copying ledgers from %s failed: %v; it is not tried again for %s", p.Base, err, retry)
+				}
+			default:
 				globals.Logger.Warningf("activity: copying ledgers from %s: %v", p.Base, err)
 			}
 

@@ -140,7 +140,7 @@ func watchSynced(ctx context.Context, c *hubclient.Client, a *archiveSeed) {
 				continue
 			}
 
-			if n, ok := seedLevels(ctx, httpc, s.Base); ok {
+			if n, ok := seedLevels(ctx, httpc, c, s.Base); ok {
 				counts = append(counts, n)
 			}
 
@@ -170,7 +170,7 @@ func watchSynced(ctx context.Context, c *hubclient.Client, a *archiveSeed) {
 }
 
 // seedLevels asks a seed how many levels it holds.
-func seedLevels(ctx context.Context, httpc *http.Client, base string) (int64, bool) {
+func seedLevels(ctx context.Context, httpc *http.Client, c *hubclient.Client, base string) (int64, bool) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/levels/v1/info", nil)
 	if err != nil {
 		return 0, false
@@ -178,9 +178,15 @@ func seedLevels(ctx context.Context, httpc *http.Client, base string) (int64, bo
 
 	res, err := httpc.Do(req)
 	if err != nil {
+		if hubclient.Unreachable(err) {
+			c.PeerFailed(base)
+		}
+
 		return 0, false
 	}
 	defer res.Body.Close()
+
+	c.PeerOK(base)
 
 	var info struct {
 		Kind   string `json:"kind"`

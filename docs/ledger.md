@@ -43,8 +43,7 @@ the hash of the previous one. A server that rewrites its history is caught by an
 
 ## Not done yet
 
-- A server that does not announce a URL is not in the directory's peer list, so others do not know its key and refuse its push.
-  Fix: a directory route `GET /v1/servers/<id>` returning the server's public key (Worker change + redeploy).
+- A server that is not sharing can still push its ledger: the directory lists it without an address, and a server checks the push against the key it pinned for that server ID from the list. A server that joined since the receiver last fetched the list is refused until the receiver refreshes it (every 6 hours).
 - The network totals are not shown in the game yet; local counters and ledger totals would double count, so display needs care.
 - Uploads travel like this: the uploader writes the `upload` entry and keeps an upload blob; other servers copy both, fetch the level file from the uploader (or, failing that, two other servers that already imported it, through `level/<id>`), check it against the hash in the blob and import it, so it shows up in their course lists. The creator is a stand-in owner (a number from 2,000,000,000 up, `standin_owners` table) or their real PID if they have an account on that server; the profile and Mii come from the creator's `player` entry. A withdrawn level is hidden. Up to 20 levels are imported per 5-minute round.
 - The uploader must be reachable for its levels to spread: a server that cannot be connected to only gets its levels out once another server has the file (not built: there is no file push yet).

@@ -75,6 +75,7 @@ type Client struct {
 	shareMode   ShareMode
 	fullArchive bool // announced as holding the whole archive; SetFullArchive changes it
 	kick        chan struct{}
+	health      map[string]*peerHealth // peers that did not answer (health.go)
 }
 
 // Intervals (the announce interval comes from the directory's answer).
@@ -214,8 +215,25 @@ func (c *Client) Status() Status {
 	return c.status
 }
 
-// Peers returns the peers last listed by the directory whose keys match the pinned ones, seeds first.
+// Peers returns the peers last listed by the directory whose keys match the pinned ones, seeds first. A peer that did not
+// answer lately (PeerFailed) is listed without an address, like a server that is not sharing, so nothing connects to it.
 func (c *Client) Peers() []Peer {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	out := append([]Peer(nil), c.peers...)
+
+	for i := range out {
+		if out[i].URL != nil && c.backedOff(*out[i].URL) {
+			out[i].URL, out[i].AcceptsPush = nil, false
+		}
+	}
+
+	return out
+}
+
+// listedPeers is every listed peer, answering or not (for looking up keys).
+func (c *Client) listedPeers() []Peer {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
@@ -759,7 +777,7 @@ func sleep(ctx context.Context, d time.Duration) bool {
 // KeyOf returns the public key the directory lists for a server that is online and reachable (it has an address), so a
 // signed request from that server can be checked.
 func (c *Client) KeyOf(server string) (ed25519.PublicKey, bool) {
-	for _, p := range c.Peers() {
+	for _, p := range c.listedPeers() {
 		if strings.EqualFold(p.ServerID, server) && p.URL != nil {
 			if k, err := ParsePublicKey(p.PublicKey); err == nil {
 				return k, true

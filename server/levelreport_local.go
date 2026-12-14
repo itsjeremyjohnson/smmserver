@@ -103,9 +103,7 @@ func reportLevels(ctx context.Context, c *hubclient.Client) {
 			ok := false
 
 			for _, s := range seeds {
-				if err := sendHave(ctx, httpc, c, s.Base, ids); err != nil {
-					globals.Logger.Warningf("sharing: telling %s which levels this server holds failed: %v", s.Base, err)
-				} else {
+				if tellHave(ctx, httpc, c, s.Base, ids) {
 					ok = true
 				}
 			}
@@ -131,6 +129,27 @@ func reportLevels(ctx context.Context, c *hubclient.Client) {
 			_ = os.WriteFile(path, b, 0o644)
 		}
 	}
+}
+
+// tellHave reports to one seed and says whether it took it. A seed that does not answer is warned about once and then left
+// alone for a while (hubclient.PeerFailed), instead of a warning every ten minutes.
+func tellHave(ctx context.Context, httpc *http.Client, c *hubclient.Client, base string, ids []int64) bool {
+	err := sendHave(ctx, httpc, c, base, ids)
+	if err == nil {
+		c.PeerOK(base)
+
+		return true
+	}
+
+	if ctx.Err() != nil {
+		return false
+	}
+
+	if first, retry := c.PeerFailed(base); first {
+		globals.Logger.Warningf("sharing: telling %s which levels this server holds failed: %v; it is not tried again for %s (longer each time it stays down)", base, err, retry)
+	}
+
+	return false
 }
 
 func sendHave(ctx context.Context, httpc *http.Client, c *hubclient.Client, base string, ids []int64) error {
@@ -202,9 +221,7 @@ func reportArchive(ctx context.Context, httpc *http.Client, c *hubclient.Client,
 		ok := false
 
 		for _, s := range seeds {
-			if err := sendHave(ctx, httpc, c, s.Base, ids); err != nil {
-				globals.Logger.Warningf("sharing: telling %s which levels this server holds failed: %v", s.Base, err)
-			} else {
+			if tellHave(ctx, httpc, c, s.Base, ids) {
 				ok = true
 			}
 		}

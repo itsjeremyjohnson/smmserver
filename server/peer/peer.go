@@ -67,6 +67,10 @@ type Client struct {
 	// matches the hash the seed gave.
 	Holder func(serverID string) (base string, ok bool)
 
+	// OnDown and OnUp say that a peer stopped answering / answered, so the owner of the list can leave a dead peer alone for longer.
+	OnDown func(peer string)
+	OnUp   func(peer string)
+
 	peers []string
 	mu    sync.Mutex
 	down  map[string]time.Time
@@ -169,6 +173,10 @@ func (c *Client) markDown(p string, err error) {
 	c.down[p] = time.Now().Add(downFor)
 	c.mu.Unlock()
 
+	if c.OnDown != nil {
+		c.OnDown(p)
+	}
+
 	c.logf("peer %s is not answering (%v); using the archive services for a minute", p, err)
 }
 
@@ -229,6 +237,10 @@ func (c *Client) get(ctx context.Context, peer, path string, limit int64, unsupp
 	case resp.StatusCode != http.StatusOK:
 		c.markDown(peer, fmt.Errorf("HTTP %d", resp.StatusCode))
 		return nil, false
+	}
+
+	if c.OnUp != nil {
+		c.OnUp(peer)
 	}
 
 	body, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))

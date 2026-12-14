@@ -642,6 +642,10 @@ func startFetching() {
 			// * from its hub key, and must carry the key the directory lists for it
 			pc.DynamicHTTP = directory.PinnedHTTPClient(20 * time.Second)
 
+			// * a seed that stops answering is left out of the directory's list for longer each time, not asked every minute
+			pc.OnDown = func(peer string) { directory.PeerFailed(peer) }
+			pc.OnUp = directory.PeerOK
+
 			globals.Logger.Infof("Level seeds listed by the network's directory are asked before the archive services too")
 		}
 	}

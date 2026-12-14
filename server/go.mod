@@ -48,3 +48,6 @@ require (
 	modernc.org/mathutil v1.7.1 // indirect
 	modernc.org/memory v1.12.1 // indirect
 )
+
+// A copy of plogger-go with one addition (a filter on every log message, see third_party/plogger-go/logger.go)
+replace github.com/PretendoNetwork/plogger-go => ./third_party/plogger-go
