@@ -13,6 +13,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"log"
 	"math"
 	"os"
 	"sync"
@@ -147,11 +148,21 @@ func Open(path string) (*Index, error) {
 	// * The hub rebuilds with the current builder. Only older files need this one-time upgrade.
 	// * Keep the reader query-only. A read-only volume can still answer maker queries by scanning.
 	var one int
-	if db.QueryRow(`SELECT 1 FROM sqlite_schema WHERE type = 'index' AND name = 'levels_creator'`).Scan(&one) == sql.ErrNoRows {
-		if writer, err := sql.Open("sqlite", path); err == nil {
-			_, _ = writer.Exec(creatorIndex)
+	switch err := db.QueryRow(`SELECT 1 FROM sqlite_schema WHERE type = 'index' AND name = 'levels_creator'`).Scan(&one); err {
+	case nil:
+	case sql.ErrNoRows:
+		writer, err := sql.Open("sqlite", path+"?_pragma=busy_timeout(5000)")
+		if err == nil {
+			_, err = writer.Exec(creatorIndex)
 			writer.Close()
 		}
+		if err != nil {
+			log.Printf("index %s: could not add levels_creator, maker queries will scan levels: %v", path, err)
+		} else {
+			log.Printf("index %s: added levels_creator", path)
+		}
+	default:
+		log.Printf("index %s: could not check levels_creator: %v", path, err)
 	}
 
 	return x, nil
