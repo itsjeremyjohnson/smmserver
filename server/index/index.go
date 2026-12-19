@@ -4,7 +4,7 @@
 //   - a random level in a clear-rate range is ONE primary-key lookup (every level has a dense position inside its
 //     clear-rate bucket), about 30 microseconds, instead of a scan;
 //   - the same seed always gives the same levels (see rng.go), so players can run the same challenge;
-//   - newest, most-starred and by-ID lookups use ordinary indexes.
+//   - newest, most-starred, creator and by-ID lookups use ordinary indexes.
 //
 // The index only describes levels. Level files are fetched from the Wayback Machine when needed (package pool).
 package index
@@ -62,7 +62,7 @@ type Index struct {
 
 const levelColumns = `bucket, id, name, creator, clears, attempts, stars, upload, expires, rev, sig, sigraw, pfx, kp`
 
-// Open opens an index file for reading.
+// Open opens an index file for reading. Older files get a creator index if writable.
 func Open(path string) (*Index, error) {
 	if _, err := os.Stat(path); err != nil {
 		return nil, err
@@ -142,6 +142,16 @@ func Open(path string) (*Index, error) {
 
 	if x.total == 0 {
 		return fail(errors.New("it contains no levels"))
+	}
+
+	// * The hub rebuilds with the current builder. Only older files need this one-time upgrade.
+	// * Keep the reader query-only. A read-only volume can still answer maker queries by scanning.
+	var one int
+	if db.QueryRow(`SELECT 1 FROM sqlite_schema WHERE type = 'index' AND name = 'levels_creator'`).Scan(&one) == sql.ErrNoRows {
+		if writer, err := sql.Open("sqlite", path); err == nil {
+			_, _ = writer.Exec(creatorIndex)
+			writer.Close()
+		}
 	}
 
 	return x, nil
@@ -268,7 +278,7 @@ func (x *Index) ByID(id int64) (*Level, error) {
 	return &l, nil
 }
 
-func (x *Index) list(order string, offset, n int) ([]Level, error) {
+func (x *Index) list(n int, skip func(int64) bool, query string, args ...any) ([]Level, error) {
 	if n <= 0 {
 		return nil, nil
 	}
@@ -276,7 +286,7 @@ func (x *Index) list(order string, offset, n int) ([]Level, error) {
 	x.mu.RLock()
 	defer x.mu.RUnlock()
 
-	rows, err := x.db.Query(`SELECT `+levelColumns+` FROM levels ORDER BY `+order+` LIMIT ? OFFSET ?`, n, max(offset, 0))
+	rows, err := x.db.Query(`SELECT `+levelColumns+` FROM levels `+query, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -290,17 +300,35 @@ func (x *Index) list(order string, offset, n int) ([]Level, error) {
 			return nil, err
 		}
 
+		if skip != nil && skip(l.ID) {
+			continue
+		}
+
 		out = append(out, l)
+		if len(out) == n {
+			break
+		}
 	}
 
 	return out, rows.Err()
 }
 
 // Newest returns levels by upload time, newest first.
-func (x *Index) Newest(offset, n int) ([]Level, error) { return x.list("upload DESC, id", offset, n) }
+func (x *Index) Newest(offset, n int) ([]Level, error) {
+	return x.list(n, nil, `ORDER BY upload DESC, id LIMIT ? OFFSET ?`, n, max(offset, 0))
+}
 
 // TopStars returns levels by star count, most first.
-func (x *Index) TopStars(offset, n int) ([]Level, error) { return x.list("stars DESC, id", offset, n) }
+func (x *Index) TopStars(offset, n int) ([]Level, error) {
+	return x.list(n, nil, `ORDER BY stars DESC, id LIMIT ? OFFSET ?`, n, max(offset, 0))
+}
+
+// ByCreator returns up to n courses of one maker, newest ID first, skipping unavailable levels.
+func (x *Index) ByCreator(pid int64, n int, skip func(int64) bool) ([]Level, error) {
+	// * Sort just this maker's IDs. Unary + keeps SQLite from walking levels_id backwards
+	// * across the whole archive looking for another match on a legacy read-only file.
+	return x.list(n, skip, `WHERE creator = ? ORDER BY +id DESC`, pid)
+}
 
 // Sample draws up to n distinct levels whose clear rate is between lo and hi percent (inclusive). skip may exclude levels
 // (for example ones known to have no capture).

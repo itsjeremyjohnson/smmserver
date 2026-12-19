@@ -23,6 +23,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/PretendoNetwork/super-mario-maker/database"
 	"github.com/PretendoNetwork/super-mario-maker/difficulty"
 	"github.com/PretendoNetwork/super-mario-maker/index"
 	"github.com/PretendoNetwork/super-mario-maker/upstream"
@@ -389,6 +390,22 @@ func (s *Selector) indexRandom(q Query, seed string) ([]int64, bool, error) {
 	}
 
 	return s.register(levels[q.Offset:]), true, nil
+}
+
+// RegisterMaker adds the maker's indexed courses to the catalog alongside any already held locally.
+func (s *Selector) RegisterMaker(pid int64, limit int) {
+	archived, ok := database.MakerPID(s.DB, pid)
+	if !ok {
+		return
+	}
+
+	levels, err := s.Index.ByCreator(archived, limit, s.skip)
+	if err != nil {
+		s.logf("selection: cannot list courses of maker %d: %v", pid, err)
+		return
+	}
+
+	s.register(levels)
 }
 
 func (s *Selector) indexList(q Query) ([]int64, bool, error) {

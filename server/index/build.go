@@ -199,6 +199,8 @@ func (b *Builder) Abort() {
 	removeAll(b.tmp, b.stage)
 }
 
+const creatorIndex = `CREATE INDEX IF NOT EXISTS levels_creator ON levels(creator)`
+
 // Finish assigns each level its dense position inside its clear-rate bucket, builds the lookup indexes and moves the
 // finished file into place.
 func (b *Builder) Finish() (Stats, error) {
@@ -228,6 +230,7 @@ func (b *Builder) Finish() (Stats, error) {
 			       upload, expires, rev, sig, sigraw, pfx, kp
 			FROM stage.rows ORDER BY bucket, id`,
 		`CREATE UNIQUE INDEX levels_id ON levels(id)`,
+		creatorIndex,
 		`CREATE INDEX levels_stars ON levels(stars DESC, id)`,
 		`CREATE INDEX levels_upload ON levels(upload DESC, id)`,
 		`CREATE TABLE bucket_counts (bucket INTEGER PRIMARY KEY, n INTEGER NOT NULL)`,

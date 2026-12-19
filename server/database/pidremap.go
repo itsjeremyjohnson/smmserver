@@ -35,6 +35,24 @@ type Querier interface {
 	QueryRow(query string, args ...any) *sql.Row
 }
 
+// MakerPID looks up a catalog maker's original archive PID. A local player has no archived levels.
+func MakerPID(x Querier, pid int64) (int64, bool) {
+	if pid <= 0 {
+		return 0, false
+	}
+
+	var archived int64
+	err := x.QueryRow(`SELECT archived_pid FROM datastore.pid_remap WHERE local_pid = $1`, pid).Scan(&archived)
+	if err != sql.ErrNoRows {
+		return archived, err == nil
+	}
+
+	var one int
+	err = x.QueryRow(`SELECT 1 FROM datastore.accounts WHERE pid = $1`, pid).Scan(&one)
+
+	return pid, err == sql.ErrNoRows
+}
+
 // ArchivedPID returns the PID to store for an archived person (a creator, a record holder, a first clear) that the archive
 // calls pid, with NNID nnid ("" when the archive answer did not name them). It is pid itself unless a local player has that
 // PID and is someone else; then it is the number the archived person was moved to, moving them now if needed.

@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	"github.com/PretendoNetwork/super-mario-maker/database"
 	"github.com/PretendoNetwork/super-mario-maker/levelimport"
 	"github.com/PretendoNetwork/super-mario-maker/upstream"
 )
@@ -23,11 +24,11 @@ const (
 // the list shows the rest. It does nothing without a source that knows makers, and for players of this server.
 func (p *Pool) FetchMaker(ctx context.Context, pid int64) {
 	src, ok := p.Src.(MakerSource)
-	if !ok || pid <= 0 {
+	if !ok {
 		return
 	}
 
-	archived, ok := p.archivedPID(pid)
+	archived, ok := database.MakerPID(p.DB, pid)
 	if !ok {
 		return
 	}
@@ -69,24 +70,6 @@ func (p *Pool) FetchMaker(ctx context.Context, pid int64) {
 type makerRun struct {
 	ch chan struct{} // closed when the download is over
 	at time.Time     // when it was over (read only after ch is closed)
-}
-
-// archivedPID is the number the archive knows a catalog player by. An archived player who shares a number with a player
-// of this server was given another one (see database/pidremap.go); the local player has no archived levels.
-func (p *Pool) archivedPID(pid int64) (int64, bool) {
-	var archived int64
-
-	if p.DB.QueryRow(`SELECT archived_pid FROM datastore.pid_remap WHERE local_pid = $1`, pid).Scan(&archived) == nil {
-		return archived, true
-	}
-
-	var one int
-
-	if p.DB.QueryRow(`SELECT 1 FROM datastore.accounts WHERE pid = $1`, pid).Scan(&one) == nil {
-		return 0, false
-	}
-
-	return pid, true
 }
 
 func (p *Pool) importMaker(src MakerSource, pid int64) {
