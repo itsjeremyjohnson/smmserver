@@ -6,11 +6,14 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/PretendoNetwork/super-mario-maker/peer"
 	"github.com/PretendoNetwork/super-mario-maker/upstream"
@@ -225,6 +228,26 @@ func TestIDFromURL(t *testing.T) {
 	if _, ok := peer.IDFromURL("https://x/y"); ok {
 		t.Error("accepted a URL without an ID")
 	}
+}
+
+func TestByMakerReachesSecondSeedBeforeGameStopsWaiting(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := peer.New(nil, []string{"https://slow.example", "https://live.example"}, nil)
+		c.HTTP.Transport = roundTrip(func(r *http.Request) (*http.Response, error) {
+			if r.URL.Host == "slow.example" {
+				<-r.Context().Done()
+				return nil, r.Context().Err()
+			}
+			body := `{"levels":[{"url":"u","levelid":11,"creatorid":7}]}`
+			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body))}, nil
+		})
+
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if got := c.ByMaker(ctx, 7); ctx.Err() != nil || len(got) != 1 || got[0].LevelID != 11 {
+			t.Fatalf("maker 7: %v, deadline: %v", got, ctx.Err())
+		}
+	})
 }
 
 func TestByMaker(t *testing.T) {

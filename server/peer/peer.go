@@ -325,9 +325,21 @@ func (c *Client) Level(ctx context.Context, id int64) (*upstream.Level, error) {
 // ByMaker asks the peers for the records of the levels a player uploaded, from the first one that knows any. The upstream
 // API cannot be asked by player.
 func (c *Client) ByMaker(ctx context.Context, pid int64) []upstream.Level {
-	for _, p := range c.list() {
+	peers := c.list()
+	for i, p := range peers {
+		// The game waits 10s, as long as one failed dial. Leave time for another seed and the catalog writes.
+		attempt := ctx
+		cancel := func() {}
+		if i+1 < len(peers) {
+			attempt, cancel = context.WithTimeout(ctx, 3*time.Second)
+		}
+
 		// * 503: the seed has not indexed its levels by maker yet
-		body, ok := c.get(ctx, p, "maker/"+strconv.FormatInt(pid, 10), maxMaker, http.StatusServiceUnavailable)
+		body, ok := c.get(attempt, p, "maker/"+strconv.FormatInt(pid, 10), maxMaker, http.StatusServiceUnavailable)
+		if attempt.Err() == context.DeadlineExceeded && ctx.Err() == nil {
+			c.logf("peer %s timed out looking up maker %d; trying the next seed", p, pid)
+		}
+		cancel()
 		if !ok {
 			continue
 		}
