@@ -44,11 +44,17 @@ login, `get_meta`, `prepare_get_object`, a course download, `meta_binary`, `GetC
 
 ```
 python tools/nex-smoke/nex_live.py --account http://127.0.0.1:8080 --ondemand <level id> --difficulty 300000000:1:49
+python tools/nex-smoke/nex_live.py --account http://127.0.0.1:8080 --maker-of <id> --expect-ids <id>,<other-id> --download-id <other-id>
 node tools/nex-smoke/run-seeds.mjs --index <index.sqlite>
 ```
 
 - `nex_live.py` checks a running server:
   - `--ondemand` fetches a level the server doesn't have yet.
+  - `--maker-of` looks up a numeric data ID and asks for its owner's first 100 courses with
+    `FollowingsLatestCourseSearchObject`. It prints a JSON line with the count, IDs, owners, scores and list time.
+    An empty list, duplicate IDs or a different owner fails the check. Optionally use `--expect-ids` to compare
+    the exact set in any order and `--download-id` to fetch another listed course via `prepare_get_object`
+    and check the HTTP status, size and ASH0 header.
   - `--difficulty` checks that a Mario Challenge request only returns levels in range.
 - `run-seeds.mjs` checks challenge seeds with two players against an index-only server.
 

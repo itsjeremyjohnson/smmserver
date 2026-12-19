@@ -2,6 +2,7 @@
 
   --ondemand ID        ask for a level the catalog does not have yet; it must appear (timed), download, and carry a
                        meta_binary that matches the downloaded bytes
+  --maker-of ID        open the level's maker and list their courses (FollowingsLatestCourseSearchObject)
   --difficulty A:MIN:MAX   the Mario Challenge request (ScoreRangeCascadedSearchObject) for ranking app A and score
                        range MIN..MAX; every returned level's real clear rate (clears / attempts) must fall in the range
 Reuses the login and structure helpers from nex_smoke.py.
@@ -75,6 +76,45 @@ async def ondemand(store, level_id):
         ok &= chunk[:4] == b"ASH0" and zlib.crc32(chunk) == crcs[name]
 
     check("meta_binary matches the fetched bytes", ok, str(sizes))
+
+
+async def maker(a):
+    async with logged_in(a.account, a.nnid) as (store, client):
+        meta = await meta_of(store, a.maker_of)
+        if not check("looked up the level and its maker", meta.data_id == a.maker_of and meta.owner_id != 0):
+            return
+
+        sp = ns.DataStoreSearchParam()
+        sp.owner_ids = [meta.owner_id]
+        sp.result_range.size = 100
+        sp.result_option = 0x27  # tags, ratings, meta_binary and scores
+        stream = streams.StreamOut(store.settings)
+        stream.add(sp)
+        stream.list([], stream.string)
+        start = time.monotonic()
+        data = await client.request(store.PROTOCOL_ID, 0x41, stream.get())
+        elapsed = time.monotonic() - start
+        rows = streams.StreamIn(data, store.settings).list(ns.DataStoreCustomRankingResult)
+        courses = [{"id": r.metaInfo.data_id, "owner": r.metaInfo.owner_id, "score": r.score} for r in rows]
+        print(json.dumps({"lookup": a.maker_of, "owner": meta.owner_id, "count": len(rows),
+                          "list_ms": round(elapsed * 1000, 1), "courses": courses}), flush=True)
+
+        ids = [c["id"] for c in courses]
+        check("maker returned distinct courses by the requested owner",
+              bool(ids) and len(ids) == len(set(ids)) and all(c["owner"] == meta.owner_id for c in courses))
+        if a.expect_ids:
+            expected = set(a.expect_ids)
+            check("maker list matches expected IDs", set(ids) == expected,
+                  f"missing {sorted(expected.difference(ids))}, unexpected {sorted(set(ids) - expected)}")
+
+        if a.download_id is not None and check("download is another listed course",
+                                               a.download_id in ids and a.download_id != a.maker_of):
+            gp = datastore_smm.DataStorePrepareGetParam()
+            gp.data_id = a.download_id
+            req = await store.prepare_get_object(gp)
+            status, blob = ns.http("GET", req.url, {h.key: h.value for h in req.headers}, timeout=30)
+            print(json.dumps({"download": a.download_id, "status": status, "bytes": len(blob), "expected_bytes": req.size}))
+            check("listed course downloads", status == 200 and len(blob) == req.size > 0 and blob.startswith(b"ASH0"))
 
 
 class CourseRecordParam(ns.common.Structure):
@@ -306,15 +346,22 @@ if __name__ == "__main__":
     ap.add_argument("--account", required=True)
     ap.add_argument("--nnid", default="LiveCheck1")
     ap.add_argument("--ondemand", type=int)
+    ap.add_argument("--maker-of", type=int, help="look up this level and list its maker's courses as JSON")
+    ap.add_argument("--expect-ids", type=lambda s: [int(i) for i in s.split(",")], help="exact maker list IDs, comma-separated")
+    ap.add_argument("--download-id", type=int, help="download a different course from the maker list")
     ap.add_argument("--difficulty", help="APP:MIN:MAX, e.g. 300000000:1:49")
     ap.add_argument("--profiles", help="PID[=NNID],... : the maker profile (name, Mii) of these players must exist")
     ap.add_argument("--recommended", help="MIN:MAX failure rate, e.g. 0:34 (Easy): levels must have a clear rate in 100-MAX..100-MIN")
     ap.add_argument("--records", help="comma-separated level IDs: GetCourseRecord must return the archived record")
     ap.add_argument("--seeds", action="store_true", help="challenge seed checks (needs an index; two players)")
     args = ap.parse_args()
+    if (args.expect_ids or args.download_id is not None) and args.maker_of is None:
+        ap.error("--expect-ids and --download-id require --maker-of")
 
     try:
-        if args.profiles:
+        if args.maker_of is not None:
+            asyncio.run(asyncio.wait_for(maker(args), timeout=120))
+        elif args.profiles:
             asyncio.run(asyncio.wait_for(profiles(args), timeout=120))
         elif args.recommended:
             asyncio.run(asyncio.wait_for(recommended(args), timeout=120))
