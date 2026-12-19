@@ -229,7 +229,7 @@ type Pool struct {
 	mu     sync.Mutex // serialises on-demand imports
 
 	makerMu sync.Mutex
-	makers  map[int64]*makerRun // levels of one maker being downloaded, or downloaded lately
+	makers  map[int64]*makerRun // current and recent maker lookups
 	missMu sync.Mutex
 	misses map[int64]time.Time
 

@@ -1,6 +1,6 @@
 package pool
 
-// Index mode: levels are known from the whole-archive index and exist in the catalog as stubs (rows without a file)
+// Levels known from the whole-archive index or a maker lookup exist in the catalog as stubs (rows without a file)
 // until someone needs them. EnsureFetched downloads one on demand; Prefetch/RunPrefetch do it ahead of time for the
 // levels a list has just handed to the game. A level with no usable capture is marked dead, so it is never offered again.
 
@@ -39,7 +39,7 @@ func (p *Pool) MarkDead(id int64) error {
 	return err
 }
 
-// Stub lists a level from its index metadata without downloading it. It does nothing for levels that are already
+// Stub lists a level from its metadata without downloading it. It does nothing for levels that are already
 // in the catalog or dead.
 func (p *Pool) Stub(lvl upstream.Level) error {
 	if p.IsDead(lvl.LevelID) {

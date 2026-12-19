@@ -2,6 +2,7 @@ package nex_datastore_super_mario_maker
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"testing"
@@ -17,6 +18,7 @@ import (
 	"github.com/PretendoNetwork/super-mario-maker/index"
 	"github.com/PretendoNetwork/super-mario-maker/pool"
 	"github.com/PretendoNetwork/super-mario-maker/selection"
+	"github.com/PretendoNetwork/super-mario-maker/upstream"
 )
 
 func TestMakerListFromIndex(t *testing.T) {
@@ -50,7 +52,34 @@ func TestMakerListFromIndex(t *testing.T) {
 	}
 	defer x.Close()
 
-	db, err := database.Open(filepath.Join(dir, "catalog.sqlite"))
+	checkMakerList(t, x, nil)
+}
+
+// A seed can answer the maker request even when its file service is unavailable.
+type makerSeed struct{ pool.Source }
+
+func (makerSeed) ByMaker(_ context.Context, pid int64) []upstream.Level {
+	if pid != 700 {
+		return nil
+	}
+	return []upstream.Level{
+		{LevelID: 1000, CreatorID: pid, URL: "https://cdn.example/data/1000-1"},
+		{LevelID: 1001, CreatorID: pid, URL: "https://cdn.example/data/1001-1", Stars: 1},
+		{LevelID: 1002, CreatorID: pid, URL: "https://cdn.example/data/1002-1", Stars: 2},
+	}
+}
+
+func (makerSeed) FetchBin(context.Context, string) ([]byte, error) {
+	return nil, errors.New("file service unavailable")
+}
+
+func TestMakerListWithoutIndexDoesNotNeedFiles(t *testing.T) {
+	checkMakerList(t, nil, makerSeed{})
+}
+
+func checkMakerList(t *testing.T, x *index.Index, src pool.Source) {
+	t.Helper()
+	db, err := database.Open(filepath.Join(t.TempDir(), "catalog.sqlite"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -65,7 +94,7 @@ func TestMakerListFromIndex(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	p := &pool.Pool{DB: db} // no source or download worker
+	p := &pool.Pool{DB: db, Src: src}
 	if err := p.MarkDead(1002); err != nil {
 		t.Fatal(err)
 	}
@@ -78,7 +107,10 @@ func TestMakerListFromIndex(t *testing.T) {
 	}()
 
 	database.DB = db
-	Selector = &selection.Selector{DB: db, Index: x, Stub: p.Stub, Dead: p.IsDead, Prefetch: p.Prefetch}
+	Selector = &selection.Selector{DB: db, Index: x}
+	if x != nil {
+		Selector.Stub, Selector.Dead, Selector.Prefetch = p.Stub, p.IsDead, p.Prefetch
+	}
 	EnsureMaker = func(pid uint64) { p.FetchMaker(context.Background(), int64(pid)) }
 	globals.Logger = plogger.NewLogger()
 	server := nex.NewPRUDPServer()

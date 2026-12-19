@@ -20,7 +20,7 @@ var Selector *selection.Selector
 // NNIDForPID maps a player's PID to their NNID, so a per-player challenge seed can be applied. Optional.
 var NNIDForPID func(pid uint32) string
 
-// EnsureFetched makes sure a level's file is in the catalog, downloading it if needed (index mode). It must not
+// EnsureFetched makes sure a level's file is in the catalog, downloading it if needed. It must not
 // block for long. Optional.
 var EnsureFetched func(dataID uint64) bool
 

@@ -68,7 +68,7 @@ func registerCommonSecureProtocols() {
 			database.RefreshEventCourseList()
 		}
 
-		// * PrepareGetObject / GetMeta of a level that is only listed so far (whole-archive index): download it first
+		// * PrepareGetObject / GetMeta of a level that is only listed so far: download it first
 		if nex_datastore_super_mario_maker.EnsureFetched != nil {
 			nex_datastore_super_mario_maker.EnsureFetched(uint64(dataID))
 		}

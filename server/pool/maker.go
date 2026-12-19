@@ -5,7 +5,6 @@ import (
 	"time"
 
 	"github.com/PretendoNetwork/super-mario-maker/database"
-	"github.com/PretendoNetwork/super-mario-maker/levelimport"
 	"github.com/PretendoNetwork/super-mario-maker/upstream"
 )
 
@@ -15,12 +14,12 @@ type MakerSource interface {
 }
 
 const (
-	makerTimeout = 2 * time.Minute  // for downloading all levels of one maker
+	makerTimeout = 2 * time.Minute  // for looking up one maker
 	makerAgain   = 10 * time.Minute // a maker looked up this recently is not looked up again
 )
 
 // FetchMaker brings the levels a player uploaded into the catalog, for the game's list of a maker's courses. It returns
-// when they are all there or when ctx ends, whichever comes first; the download goes on after that, so the next look at
+// when they are all there or when ctx ends, whichever comes first; the lookup goes on after that, so the next look at
 // the list shows the rest. It does nothing without a source that knows makers, and for players of this server.
 func (p *Pool) FetchMaker(ctx context.Context, pid int64) {
 	src, ok := p.Src.(MakerSource)
@@ -68,7 +67,7 @@ func (p *Pool) FetchMaker(ctx context.Context, pid int64) {
 }
 
 type makerRun struct {
-	ch chan struct{} // closed when the download is over
+	ch chan struct{} // closed when the lookup is over
 	at time.Time     // when it was over (read only after ch is closed)
 }
 
@@ -76,36 +75,15 @@ func (p *Pool) importMaker(src MakerSource, pid int64) {
 	ctx, cancel := context.WithTimeout(context.Background(), makerTimeout)
 	defer cancel()
 
-	added := 0
-
-	for _, lvl := range src.ByMaker(ctx, pid) {
-		id := int64(lvl.LevelID)
+	// A seed already returned the metadata needed to list every course. Fetch the files on play.
+	levels := src.ByMaker(ctx, pid)
+	p.logf("pool: received %d levels of maker %d", len(levels), pid)
+	for _, lvl := range levels {
 		if ctx.Err() != nil {
-			break
+			return
 		}
-
-		if id <= 0 || p.known(id) {
-			continue
+		if err := p.Stub(lvl); err != nil {
+			p.logf("pool: level %d of maker %d was not listed: %v", lvl.LevelID, pid, err)
 		}
-
-		bin, err := p.Src.FetchBin(ctx, lvl.URL)
-		if err != nil {
-			p.logf("pool: level %d of maker %d could not be downloaded: %v", id, pid, err)
-			continue
-		}
-
-		p.mu.Lock()
-		if !p.known(id) {
-			if err := levelimport.Import(p.DB, lvl, bin, p.Import); err != nil {
-				p.logf("pool: level %d of maker %d was not imported: %v", id, pid, err)
-			} else {
-				added++
-			}
-		}
-		p.mu.Unlock()
-	}
-
-	if added > 0 {
-		p.logf("pool: added %d levels of maker %d", added, pid)
 	}
 }

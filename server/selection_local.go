@@ -238,20 +238,6 @@ func startSelection() {
 		sel.Prefetch = fetchPool.Prefetch
 		sel.Dead = fetchPool.IsDead
 
-		timeout := 20 * time.Second
-
-		nex_datastore_super_mario_maker.EnsureFetched = func(id uint64) bool {
-			ctx, cancel := context.WithTimeout(context.Background(), timeout)
-			defer cancel()
-
-			ok, err := fetchPool.EnsureFetched(ctx, int64(id))
-			if err != nil {
-				globals.Logger.Warningf("Downloading level %d failed: %s", id, err.Error())
-			}
-
-			return ok
-		}
-
 		wait, err := strconv.ParseFloat(getenv("SMM_LIST_WAIT", "0"), 64)
 		if err != nil || wait < 0 {
 			globals.Logger.Warningf("SMM_LIST_WAIT must be a number of seconds >= 0; using 0")
@@ -277,6 +263,33 @@ func startSelection() {
 	}
 
 	if fetchPool != nil {
+		timeout := 20 * time.Second
+
+		nex_datastore_super_mario_maker.EnsureFetched = func(id uint64) bool {
+			// In pool mode only complete known stubs. Missing IDs still go through OnMissing
+			// with its ID bounds and miss cache, once per request.
+			if archiveIdx == nil {
+				stub, known, err := levelimport.IsStub(fetchPool.DB, int64(id))
+				if err != nil {
+					globals.Logger.Warningf("Checking level %d failed: %s", id, err.Error())
+					return false
+				}
+				if !stub {
+					return known
+				}
+			}
+
+			ctx, cancel := context.WithTimeout(context.Background(), timeout)
+			defer cancel()
+
+			ok, err := fetchPool.EnsureFetched(ctx, int64(id))
+			if err != nil {
+				globals.Logger.Warningf("Downloading level %d failed: %s", id, err.Error())
+			}
+
+			return ok
+		}
+
 		// * the game waits for the answer: after this long it gets what has arrived, and the rest follows
 		nex_datastore_super_mario_maker.EnsureMaker = func(pid uint64) {
 			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
