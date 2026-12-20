@@ -396,3 +396,61 @@ func TestWithNoHolderTheSeedServesTheFile(t *testing.T) {
 		}
 	}
 }
+
+func TestByMakerGivesLastUsableSeedTimeToAnswer(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := peer.New(&inner{}, []string{"https://slow.example", "https://down.example"}, nil)
+		c.HTTP.Transport = roundTrip(func(r *http.Request) (*http.Response, error) {
+			if r.URL.Host == "down.example" {
+				return nil, errors.New("offline")
+			}
+			if r.URL.Path == "/levels/v1/record/50" {
+				return &http.Response{StatusCode: http.StatusNotFound, Body: http.NoBody}, nil
+			}
+			select {
+			case <-r.Context().Done():
+				return nil, r.Context().Err()
+			case <-time.After(4 * time.Second):
+			}
+			body := `{"levels":[{"url":"u","levelid":11,"creatorid":7}]}`
+			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body))}, nil
+		})
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		// The preceding record lookup discovers that the second seed is down.
+		if _, err := c.Level(ctx, 50); err != nil {
+			t.Fatal(err)
+		}
+		if got := c.ByMaker(ctx, 7); len(got) != 1 || got[0].LevelID != 11 {
+			t.Fatalf("maker 7: %v, want level 11", got)
+		}
+	})
+}
+
+func TestByMakerBacksOffOnlyForMakerRequests(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := peer.New(&inner{}, []string{"https://slow.example", "https://live.example"}, nil)
+		c.HTTP.Transport = roundTrip(func(r *http.Request) (*http.Response, error) {
+			if r.URL.Host == "slow.example" {
+				if r.URL.Path == "/levels/v1/record/50" {
+					return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(rec))}, nil
+				}
+				<-r.Context().Done()
+				return nil, r.Context().Err()
+			}
+			body := `{"levels":[{"url":"u","levelid":11,"creatorid":7}]}`
+			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body))}, nil
+		})
+		if got := c.ByMaker(context.Background(), 8); len(got) != 0 {
+			t.Fatalf("unexpected levels %v", got)
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		if got := c.ByMaker(ctx, 7); ctx.Err() != nil || len(got) != 1 || got[0].LevelID != 11 {
+			t.Errorf("maker 7: %v, deadline: %v", got, ctx.Err())
+		}
+		if l, err := c.Level(context.Background(), 50); err != nil || l.Name != "Fifty" {
+			t.Fatalf("record from slow seed: %v, %v", l, err)
+		}
+	})
+}

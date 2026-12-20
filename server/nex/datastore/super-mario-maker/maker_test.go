@@ -145,4 +145,54 @@ func checkMakerList(t *testing.T, x *index.Index, src pool.Source) {
 	if stubs, complete, err := p.Stubs(); err != nil || stubs != 2 || complete != 0 {
 		t.Fatalf("catalog has %d stubs and %d downloads (%v), want 2 and 0", stubs, complete, err)
 	}
+
+	if x != nil {
+		return
+	}
+
+	t.Run("random fallbacks skip stubs", func(t *testing.T) {
+		param.ResultRange.Length = 10
+		// The star range either matches the stub or falls through to unrestricted random courses.
+		for _, lo := range []string{"0", "99"} {
+			reply, e := ScoreRangeCascadedSearchObject(nil, nil, 1, param, extra("0", lo, "100", "0"))
+			if e != nil {
+				t.Fatal(e)
+			}
+			rows := types.NewList[smm.DataStoreCustomRankingResult]()
+			if err := rows.ExtractFrom(nex.NewByteStreamIn(reply.Parameters, server.LibraryVersions, server.ByteStreamSettings)); err != nil {
+				t.Fatal(err)
+			}
+			if len(rows) != 0 {
+				t.Errorf("minimum %s stars: got stub %d", lo, rows[0].MetaInfo.DataID)
+			}
+		}
+	})
+
+	t.Run("maker pages", func(t *testing.T) {
+		for id := int64(1100); id < 1200; id++ {
+			if err := p.Stub(upstream.Level{LevelID: id, CreatorID: 700, URL: "u"}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for _, tc := range []struct {
+			offset, length types.UInt32
+			count          int
+			first          types.UInt64
+		}{
+			{1, 1, 1, 1198}, {0, 101, 100, 1199},
+		} {
+			param.ResultRange.Offset, param.ResultRange.Length = tc.offset, tc.length
+			reply, e := FollowingsLatestCourseSearchObject(nil, nil, 1, param, nil)
+			if e != nil {
+				t.Fatal(e)
+			}
+			rows := types.NewList[smm.DataStoreCustomRankingResult]()
+			if err := rows.ExtractFrom(nex.NewByteStreamIn(reply.Parameters, server.LibraryVersions, server.ByteStreamSettings)); err != nil {
+				t.Fatal(err)
+			}
+			if len(rows) != tc.count || rows[0].MetaInfo.DataID != tc.first {
+				t.Fatalf("page %+v: got %d courses, expected first ID %d", tc, len(rows), tc.first)
+			}
+		}
+	})
 }

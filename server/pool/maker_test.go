@@ -62,3 +62,15 @@ func TestFetchMakerImportsTheMakersLevels(t *testing.T) {
 		t.Fatalf("asked the seed about %v, want [2000 700]", src.asked)
 	}
 }
+
+func TestFetchMakerRetriesEmptyLookup(t *testing.T) {
+	src := &makers{fake: &fake{}}
+	p, _ := setup(t, src.fake)
+	p.Src = src
+	p.FetchMaker(context.Background(), 2000)
+	src.levels = []*upstream.Level{{LevelID: 1000, CreatorID: 2000, URL: "https://cdn.example/data/1000-1"}}
+	p.FetchMaker(context.Background(), 2000)
+	if stubs, _, err := p.Stubs(); err != nil || stubs != 1 {
+		t.Fatalf("after retry: %d stubs, want 1 (%v)", stubs, err)
+	}
+}

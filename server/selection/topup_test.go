@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/PretendoNetwork/super-mario-maker/selection"
+	"github.com/PretendoNetwork/super-mario-maker/upstream"
 )
 
 // * a difficulty list is always as long as asked for, when the catalog holds that many levels: the game refuses a short
@@ -78,5 +79,25 @@ func TestAListIsNotLongerThanTheCatalogAndAFullListIsUnchanged(t *testing.T) {
 		if v := rankingOf(t, e, id); v > 55 {
 			t.Fatalf("level %d with a clear rate of %d %% was added to fill a list under a ceiling of 55", id, v)
 		}
+	}
+}
+
+func TestPoolDrawAndTopUpExcludeMakerStubs(t *testing.T) {
+	e := newEnv(t, false)
+	addLevels(t, e, 7000, 1, 50, 100)
+	for _, l := range []upstream.Level{
+		{LevelID: 7001, CreatorID: 1, URL: "u", TotalAttempts: 100, ClearRate: 0.5, Clears: 50},
+		{LevelID: 7002, CreatorID: 1, URL: "v", TotalAttempts: 100, ClearRate: 0.9, Clears: 90},
+	} {
+		if err := e.sel.Stub(l); err != nil {
+			t.Fatal(err)
+		}
+	}
+	q := selection.Query{Kind: selection.Random, App: diffApp, Min: 40, Max: 60, Length: 3}
+	if ids := e.ids(t, q); len(ids) != 1 || ids[0] != 7000 {
+		t.Errorf("challenge: %v, want only the downloaded level 7000", ids)
+	}
+	if ids, err := e.sel.InRange(0, 100, 3); err != nil || len(ids) != 1 || ids[0] != 7000 {
+		t.Errorf("castle candidates: %v (%v), want only 7000", ids, err)
 	}
 }
